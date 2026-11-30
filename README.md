@@ -76,19 +76,27 @@ cache of the production run. 32k prefill: −4 % (normal; tactic rows are off in
 - One start per build: treat differences of a few percent as run-to-run noise.
 - All tables and conditions: [2026-11-30](docs/updates/2026-11-30.md).
 
-### Per-genre table (2026-10-27 release)
+### Per-genre table (public fork, 2026-12-01)
 
-This is the most recent per-genre table. It was measured on the 2026-10-27 release and has not been re-run
-on later builds. Public components (the fork's public token maps and the checkpoint's own MTP head).
-One request at a time, greedy, thinking on, screen off, one server start per build.
+Measured on the public fork on 2026-12-01 with its public token maps, the same way as the 2026-10-27 table:
+one request at a time, greedy, thinking on, screen off, one server start per row.
+"Stock" is the MTP head in the checkpoint; H4 is our [public MTP head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4).
 Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per genre.
 
-| edition | code edit | English prose | Japanese prose | agent |
+| edition, MTP head | code edit | English prose | Japanese prose | agent |
 |---|---|---|---|---|
-| `normal` | 611 (529–680) | 279 (272–285) | 288 (265–371) | 382 (357–410) |
-| `hyperpro` | 657 (575–731) | 270 (259–294) | 288 (257–339) | 367 (350–389) |
+| `normal`, H4 | 761 (704–788) | 317 (304–334) | 349 (313–462) | 467 (438–486) |
+| `normal`, stock | 652 (591–706) | 303 (286–356) | 350 (281–535) | 396 (355–410) |
+| `hyperpro`, H4 | 927 (725–1140) | 313 (300–327) | 373 (321–450) | 448 (408–479) |
+| `hyperpro`, stock | 818 (741–901) | 287 (272–312) | 322 (293–345) | 387 (361–403) |
+| `normal`, stock, 2026-10-27 release | 611 (529–680) | 279 (272–285) | 288 (265–371) | 382 (357–410) |
+| `hyperpro`, stock, 2026-10-27 release | 657 (575–731) | 270 (259–294) | 288 (257–339) | 367 (350–389) |
 
-- Full tables, acceptance and conditions: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results).
+- With H4 and only public components, normal reaches the speed our private head and private maps had on
+  2026-10-27 (code editing 761 vs 764 tok/s; those private files are not shipped) and is faster in the other genres.
+  Hyperpro with H4 is faster than its 2026-10-27 private-head run in all four genres (code editing 927 vs 768 tok/s).
+- Acceptance, commits and notes: [the fork itself (2026-12-01)](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01).
+  The 2026-10-27 tables: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results).
 - 2026-11-08, bundle 2: about +3% in one measurement window (431.0 → 443.6 tok/s, +2.91%),
   measured with a private MTP head, so absolute tok/s differ from the table; see [measurements and limitations](docs/bundle2-measurements.md).
 - Older numbers: the historical September and 2026-10-02 work took single-request (batch size 1) decoding
@@ -211,7 +219,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 | I want to | read |
 |---|---|
 | run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/3affa62c6778b15a1d8f457e21bae32aaaf78aa7/README.md) |
-| see the latest results | [2026-11-30](docs/updates/2026-11-30.md); per-genre table: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results) |
+| see the latest results | [2026-11-30](docs/updates/2026-11-30.md); per-genre table: [public fork, 2026-12-01](#per-genre-table-public-fork-2026-12-01) |
 | rebuild the historical 2026-10-02 stack | [`docs/reproduce.md`](docs/reproduce.md) |
 | know what each optimisation does | [`docs/optimizations.md`](docs/optimizations.md), [`docs/how-it-works.md`](docs/how-it-works.md) |
 | see what failed | [`docs/rejected.md`](docs/rejected.md), [`docs/what-did-not-work.md`](docs/what-did-not-work.md) |
