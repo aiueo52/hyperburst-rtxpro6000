@@ -14,9 +14,9 @@ stripped result files and the engineering notes. The code you run is in the fork
 
 | what | where | state |
 |---|---|---|
-| **Code you can run** | the fork's `flash-next-fast` branch, latest commit `27c312c` (2026-11-27) | the 2026-10-27 release plus the smaller changes listed below. There has been no new full release since 2026-10-27. |
+| **Code you can run** | the fork's `flash-next-fast` branch, latest commit [`0a75869`](https://github.com/aiueo52/sglang-rtxpro6000/commit/0a758694db631d9a303d014682eb66f3631e82e2) (2026-11-30) | the 2026-10-27 release plus the changes listed below, now including the start-up and decode changes of our production build. There has been no new full release since 2026-10-27. |
 | **Public MTP head H4** (new) | [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) on Hugging Face | a drop-in draft head trained on public data only: about ×1.13 at one request over the checkpoint's own head. Works with the public fork. |
-| **Faster start-up and decode** | our production build (a local tree on top of the fork) | **not published yet.** Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. |
+| **Faster start-up and decode** | measured on our production build; **in the public fork since 2026-11-30** (`0a75869`) | Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. One decode setting tied to our machine is not in the fork, and the fork itself has not been measured yet ([details](docs/updates/2026-11-30.md#in-the-public-fork)). |
 
 Changes in the public fork since the 2026-10-27 release:
 
@@ -24,6 +24,7 @@ Changes in the public fork since the 2026-10-27 release:
 - 2026-11-10: the normal edition pins the HiCache host pool before the weights load.
 - 2026-11-12: `SGLANG_QSA_RELATIVE_PREFILL`, an experimental setting for very long prompts; off by default.
 - 2026-11-27: `h4-trims/`, five opt-in patches for the H4 draft loop; off by default.
+- 2026-11-30: the start-up and decode changes of our production build (five commits, [`0a75869`](https://github.com/aiueo52/sglang-rtxpro6000/commit/0a758694db631d9a303d014682eb66f3631e82e2)). The start-up switches and trims 1–4 of `h4-trims/` are on by default; two new defaults change the output slightly ([details](docs/updates/2026-11-30.md#in-the-public-fork)).
 
 > **Built on [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000).**
 > The Flash-Next model code in that fork (QSA, hyper-connections, PLE, native MTP, the memory pool)
@@ -48,18 +49,21 @@ MTP head (not H4). One server start per row.
 
 | build | edition | c=1 decode tok/s | 4 concurrent, total tok/s | TTFT p50 at c=1 |
 |---|---|---:|---:|---:|
-| production build, 2026-11-30 (**not public yet**) | `normal` | 399.1 | 733.8 | 94 ms |
-| production build, 2026-11-30 (**not public yet**) | `hyperpro` ¹ | 399.4 | 709.9 | 91 ms |
+| production build, 2026-11-30 ² | `normal` | 399.1 | 733.8 | 94 ms |
+| production build, 2026-11-30 ² | `hyperpro` ¹ | 399.4 | 709.9 | 91 ms |
 | public fork, 2026-10-27 release | `normal` | 369.9 | 710.2 | 101 ms |
 | public fork, 2026-10-27 release | `hyperpro` | 342.3 | 693.7 | 103 ms |
 
 ¹ This run used `CONC=8` with the screen on; the other rows used `CONC=4` with the screen off.
 
+² Its start-up and decode changes went into the public fork on 2026-11-30, except one setting tied to our machine;
+the fork itself has not been measured yet.
+
 - **Public MTP head H4** against the checkpoint's own head: ×1.13 at one request (greedy: 415 vs 366 tok/s),
   ×1.03–1.07 at 4 or 8 requests. Against our private head: within about −4 % to +3 %. These were separate runs
   (normal edition, four domains, fixed output length), so do not compare them with the table above.
 - **Start-up**, production build: a cold start (weights evicted from the page cache, kernel caches already built)
-  went from about 170 s to about 34–37 s. The public fork was not timed this way.
+  went from about 170 s to about 34–37 s. The public fork, which now has these changes, has not been timed yet.
 - **Accuracy**, production build: GSM8K, 200 problems, thinking off, strict scoring: normal 108/200
   (2026-10-27 release: 106), hyperpro 114/200 (115).
 - One start per build: treat differences of a few percent as run-to-run noise.
@@ -156,8 +160,8 @@ from DRAM. Speed comes from two multipliers: **tokens accepted per step** (specu
 - **2026-10-02:** fixed-cost cuts, sampling fidelity fixes, rejection sampling, opt-in 524,288-token context.
 - **2026-10-27:** up to 4 concurrent requests, a hierarchical prefix cache in host RAM, and MTP
   speculative decoding with an adaptive draft length.
-- **2026-11-30:** a public MTP head (H4). In the production build only (not public yet): faster start-up
-  from direct and bulk weight reads, host-memory pinning on worker threads and the NVFP4 scale swizzle on the GPU.
+- **2026-11-30:** a public MTP head (H4). Faster start-up from direct and bulk weight reads, host-memory pinning
+  on worker threads and the NVFP4 scale swizzle on the GPU (in the public fork since 2026-11-30).
 
 Full text: [`docs/how-it-works.md`](docs/how-it-works.md). Evidence per item:
 [`docs/optimizations.md`](docs/optimizations.md). Bandwidth floor: [`docs/roofline.md`](docs/roofline.md).
@@ -186,8 +190,9 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
   The public components were slower in the measured runs (numbers in the updates).
   A public-data head, [H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4), comes within about −4 % to +3 % of our private head
   ([2026-11-30](docs/updates/2026-11-30.md#public-mtp-head-h4)).
-- **Unpublished changes.** The 2026-11-30 start-up, speed and accuracy numbers come from our local tree on top of
-  the fork, which has changes that are not in the public fork yet.
+- **Production build vs fork.** The 2026-11-30 start-up, speed and accuracy numbers come from our local tree on top of
+  the fork. Its start-up and decode changes went into the public fork on 2026-11-30, except tactic rows (tied to our
+  machine's FlashInfer build); the fork itself has not been measured yet.
 - **Workloads are narrow.** Thinking is on, so most counted tokens are reasoning text.
 - **Noise.** The GPU also drives a 4K 160 Hz desktop. Comparisons were made within one session.
 - **Greedy is not bit-reproducible:** atomic adds make outputs and acceptance vary run to run.
@@ -215,7 +220,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | date | what changed | full section |
 |---|---|---|
-| 2026-11-30 (latest) | public MTP head H4 on Hugging Face; production-build start-up about 170 s → 34–37 s (not in the public fork yet); new speed and accuracy runs; rejected layer skip | [2026-11-30](docs/updates/2026-11-30.md) |
+| 2026-11-30 (latest) | public MTP head H4 on Hugging Face; production-build start-up about 170 s → 34–37 s (start-up and decode changes in the public fork since 2026-11-30); new speed and accuracy runs; rejected layer skip | [2026-11-30](docs/updates/2026-11-30.md) |
 | 2026-11-27 | five opt-in trims for the H4 draft loop in the fork (`h4-trims/`), off by default | [fork `h4-trims/README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/h4-trims/README.md) |
 | 2026-11-12 | experimental QSA relative prefill setting in the fork, off by default | [2026-11-12](docs/updates/2026-11-12.md) |
 | <a id="2026-11-08-bundle-2-preparation"></a>2026-11-08 | bundle 2 preparation: H35a and H38 launcher defaults, H40 FlashInfer patch | [2026-11-08](docs/updates/2026-11-08.md) |
