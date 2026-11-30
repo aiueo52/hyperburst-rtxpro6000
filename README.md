@@ -70,31 +70,37 @@ cache of the production run. 32k prefill: −4 % (normal; tactic rows are off in
   ×1.03–1.07 at 4 or 8 requests. Against our private head: within about −4 % to +3 %. These were separate runs
   (normal edition, four domains, fixed output length), so do not compare them with the table above.
 - **Start-up**, production build: a cold start (weights evicted from the page cache, kernel caches already built)
-  went from about 170 s to about 34–37 s. The public fork (`3affa62`) measured 34.5 s with the screen off ([details](docs/updates/2026-11-30.md#start-up-time)).
+  went from about 170 s to about 34–37 s. The public fork (`3affa62`) measured 34.5 s with the screen off; on a fresh install the very first start, which
+  compiles the kernels, took 25.3 min ([details](docs/updates/2026-11-30.md#start-up-time)).
 - **Accuracy**, production build: GSM8K, 200 problems, thinking off, strict scoring: normal 108/200
-  (2026-10-27 release: 106), hyperpro 114/200 (115).
+  (2026-10-27 release: 106), hyperpro 114/200 (115). Public fork: normal 108, 106 and 105 with the stock head and
+  104, 106 and 106 with H4 (no change beyond run-to-run variation); hyperpro 115.
 - One start per build: treat differences of a few percent as run-to-run noise.
 - All tables and conditions: [2026-11-30](docs/updates/2026-11-30.md).
 
 ### Per-genre table (public fork, 2026-12-01)
 
 Measured on the public fork on 2026-12-01 with its public token maps, the same way as the 2026-10-27 table:
-one request at a time, greedy, thinking on, screen off, one server start per row.
+one request at a time, greedy, thinking on, screen off. Each row is the mean of two server starts, except hyperpro
+with H4 (one start).
 "Stock" is the MTP head in the checkpoint; H4 is our [public MTP head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4).
 Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per genre.
 
 | edition, MTP head | code edit | English prose | Japanese prose | agent |
 |---|---|---|---|---|
-| `normal`, H4 | 761 (704–788) | 317 (304–334) | 349 (313–462) | 467 (438–486) |
-| `normal`, stock | 652 (591–706) | 303 (286–356) | 350 (281–535) | 396 (355–410) |
-| `hyperpro`, H4 | 927 (725–1140) | 313 (300–327) | 373 (321–450) | 448 (408–479) |
-| `hyperpro`, stock | 818 (741–901) | 287 (272–312) | 322 (293–345) | 387 (361–403) |
+| `normal`, H4 | 764 (668–829) | 332 (304–423) | 357 (304–496) | 465 (426–492) |
+| `normal`, stock | 654 (580–770) | 297 (285–356) | 328 (281–535) | 396 (355–417) |
+| `hyperpro`, H4 (one start) | 927 (725–1140) | 313 (300–327) | 373 (321–450) | 448 (408–479) |
+| `hyperpro`, stock | 817 (673–1052) | 291 (275–325) | 355 (306–465) | 437 (363–1038) ‡ |
 | `normal`, stock, 2026-10-27 release | 611 (529–680) | 279 (272–285) | 288 (265–371) | 382 (357–410) |
 | `hyperpro`, stock, 2026-10-27 release | 657 (575–731) | 270 (259–294) | 288 (257–339) | 367 (350–389) |
 
 - With H4 and only public components, normal reaches the speed our private head and private maps had on
-  2026-10-27 (code editing 761 vs 764 tok/s; those private files are not shipped) and is faster in the other genres.
+  2026-10-27 (code editing 764 vs 764 tok/s; those private files are not shipped) and is faster in the other genres.
   Hyperpro with H4 is faster than its 2026-10-27 private-head run in all four genres (code editing 927 vs 768 tok/s).
+- Between two starts, code editing and agent turns moved by 4 % or less, prose by up to 12 %.
+  ‡ One agent prompt in the second hyperpro stock start thought for all 8,192 tokens without answering, at 1,038 tok/s;
+  without it the cell is 397.
 - Acceptance, commits and notes: [the fork itself (2026-12-01)](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01).
   The 2026-10-27 tables: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results).
 - 2026-11-08, bundle 2: about +3% in one measurement window (431.0 → 443.6 tok/s, +2.91%),
@@ -114,7 +120,8 @@ Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per gen
 3. **VRAM.** Up to 4 concurrent requests, 262,144-token context each, with 7 GB of VRAM left for the
    display (`DISPLAY_RESERVE_GB=7`). The opt-in expert tier lowers VRAM (see Editions and options).
 4. **The first start compiles kernels with nvcc.** On the machine used by aiueo52 and contributors:
-   14 modules, about 47 min (treat the time as an upper bound), peak RAM about 20 GiB. You need `nvcc`, a host C++ compiler and `ninja` on `PATH`.
+   the first start of a fresh `3affa62` install took 25.3 min (2026-12-01, `MAX_JOBS=2` on 12 CPUs; an earlier build
+   took about 47 min), peak RAM about 20 GiB. You need `nvcc`, a host C++ compiler and `ninja` on `PATH`.
 5. **Outputs.** Hyper pro turns OEA on, an approximate MoE path; outputs change slightly.
    Greedy decoding was not bit-reproducible in the historical runs (see Limitations).
 6. **Security.** The server binds to 127.0.0.1. Inference endpoints are unauthenticated by default.
