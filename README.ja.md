@@ -8,9 +8,22 @@ AI の言語モデル **Qwen3.8-Flash-Next**(NVFP4 という 4 ビット形式�
 **NVIDIA RTX PRO 6000 Blackwell Max-Q(メモリ 96 GB、消費電力 300〜325 W の省電力版)1 枚**で速く動かした方法と、
 うまくいかなかったことの記録です。
 変更のパッチ列、FlashInfer への変更、起動スクリプト、計測用ツール、文章を除いた計測結果、作業の記録を含みます。
+動かすコードは、フォーク [aiueo52/sglang-rtxpro6000](https://github.com/aiueo52/sglang-rtxpro6000/tree/flash-next-fast) の `flash-next-fast` ブランチにあります。
 
-今の版は、フォークの `flash-next-fast` ブランチにあります(2026 年 10 月 27 日の更新)。1 件ずつの処理の高速化を残しながら、
-長い文脈のリクエストを 4 件同時に処理できるようにしました。
+## 今の状態(2026-11-30)
+
+| 何 | 場所 | 状態 |
+|---|---|---|
+| **動かせるコード** | フォークの `flash-next-fast` ブランチ、最新のコミット `27c312c`(2026-11-27) | 2026-10-27 のリリースに、下の小さな変更を足したもの。2026-10-27 のあと、新しい全体のリリースはありません。 |
+| **公開の MTP ヘッド H4**(新しい) | Hugging Face の [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) | 公開のデータだけで学習した、差し替えて使える先読み役。チェックポイントの元のヘッドより、1 件で約 1.13 倍。公開のフォークで使えます。 |
+| **速い起動と生成** | 手元の本番の版(フォークの上に積んだ手元の木) | **まだ公開していません。** 冷えた起動は約 34〜37 秒(前は約 170 秒)。BetterBench の c=1 の生成は 399 tok/s。 |
+
+2026-10-27 のリリースのあとに公開のフォークに入った変更:
+
+- 2026-11-08、束 2: H35a と H38 の起動スクリプトの既定値(`HB_BUNDLE2=1`)と、FlashInfer への H40 の patch。1 枠の測りで約 +3 %。
+- 2026-11-10: normal 版は、HiCache のホスト側プールを重みの読み込みの前にピン留めします。
+- 2026-11-12: `SGLANG_QSA_RELATIVE_PREFILL`。とても長い入力向けの実験中の設定で、既定は切。
+- 2026-11-27: `h4-trims/`。H4 の先読みの繰り返しを軽くする 5 つの任意の patch で、既定は切。
 
 > **土台は [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000) です。**
 > そのフォークにある Flash-Next のモデル実装(QSA、ハイパーコネクション、PLE、MTP、メモリプール)は、
@@ -24,7 +37,34 @@ AI の言語モデル **Qwen3.8-Flash-Next**(NVFP4 という 4 ビット形式�
 
 ## 結果
 
-最終リリース(2026-10-27)、公開の部品のみ(フォークの公開トークンマップと、チェックポイントの元の MTP ヘッド)。
+### 最新(2026-11-30)
+
+BetterBench 0.6.0、公開の部品(フォークの公開トークンマップと、チェックポイントの元の MTP ヘッド。H4 ではない)。
+各行 1 起動。
+
+| 版の出どころ | 版 | c=1 の生成 tok/s | 4 件同時の合計 tok/s | c=1 の TTFT p50 |
+|---|---|---:|---:|---:|
+| 手元の本番の版、2026-11-30(**まだ公開していない**) | `normal` | 399.1 | 733.8 | 94 ms |
+| 手元の本番の版、2026-11-30(**まだ公開していない**) | `hyperpro` ¹ | 399.4 | 709.9 | 91 ms |
+| 公開のフォーク、2026-10-27 のリリース | `normal` | 369.9 | 710.2 | 101 ms |
+| 公開のフォーク、2026-10-27 のリリース | `hyperpro` | 342.3 | 693.7 | 103 ms |
+
+¹ この行は `CONC=8`・画面 ON で測りました。ほかの行は `CONC=4`・画面 OFF です。
+
+- **公開の MTP ヘッド H4** を元のヘッドと比べると、1 件で 1.13 倍(greedy で 415 と 366 tok/s)、
+  4 件・8 件で 1.03〜1.07 倍。私たちの非公開のヘッドとは約 −4 %〜+3 % の差です。これは別の測り
+  (normal 版、4 分野、出力の長さを固定)なので、上の表とは比べないでください。
+- **起動**、手元の本番の版: 冷えた起動(重みをページキャッシュから追い出し、カーネルのキャッシュは作成済み)が
+  約 170 秒から約 34〜37 秒になりました。公開のフォークは、この方法では測っていません。
+- **精度**、手元の本番の版: GSM8K 200 問、思考なし、厳しい採点で、normal 108/200(2026-10-27 のリリースは 106)、
+  hyperpro 114/200(115)。
+- 各ビルド 1 起動だけです。数 % の差は実行ごとのぶれとして扱ってください。
+- 全部の表と条件: [2026-11-30](docs/ja/updates/2026-11-30.md)。
+
+### ジャンル別の表(2026-10-27 のリリース)
+
+ジャンル別の表は、これが一番新しいものです。2026-10-27 のリリースで測り、そのあとの版では測り直していません。
+公開の部品(フォークの公開トークンマップと、チェックポイントの元の MTP ヘッド)。
 1 件ずつ、greedy、思考あり、画面 OFF、各ビルド 1 起動。
 セルは、クライアント側で測った生成速度の平均 t/s(最小〜最大)で、各ジャンル 8 問です。
 
@@ -33,18 +73,9 @@ AI の言語モデル **Qwen3.8-Flash-Next**(NVFP4 という 4 ビット形式�
 | `normal` | 611 (529–680) | 279 (272–285) | 288 (265–371) | 382 (357–410) |
 | `hyperpro` | 657 (575–731) | 270 (259–294) | 288 (257–339) | 367 (350–389) |
 
-- BetterBench 0.6.0、同じ公開の部品: c=1 の生成速度は 369.9(normal)と 342.3(hyperpro)tok/s、
-  4 件同時の合計は 710.2 と 693.7 tok/s でした。
-- 各ビルド 1 起動だけです。数 % の差は実行ごとのぶれとして扱ってください。
+- 全部の表・当たり数・条件: [2026-10-27 の計測結果](docs/ja/updates/2026-10-27.md#計測結果)。
 - 2026-11-08 の束 2: 1 枠の測りで約 +3%(431.0 → 443.6 tok/s、+2.91%)。これは非公開の MTP ヘッドで測った数字なので、
   上の表とは t/s の絶対値が違います。[測定と但し書き](docs/bundle2-measurements.md)(英語)を参照してください。
-- 全部の表・当たり数・条件: [2026-10-27 の計測結果](docs/ja/updates/2026-10-27.md#計測結果)。
-- 2026-11-30: 公開のデータだけで学習し直した**公開の MTP ヘッド H4** を Hugging Face に置きました:
-  [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4)(Qwen Community License 1.0)。
-  元のヘッドと比べて 1 件で 1.13 倍、4 件・8 件で 1.03〜1.07 倍。私たちの非公開のヘッドとは約 −4 %〜+3 % の差です。
-  手元の本番の版は、冷えた状態から約 34〜37 秒で起動するようになり(前は約 170 秒。まだ公開のフォークには入っていません)、
-  上の表と同じ公開の部品で c=1 の生成 399.1(normal)と 399.4(hyperpro)tok/s でした。
-  [2026-11-30](docs/ja/updates/2026-11-30.md) を参照してください。
 - 古い数字: 過去の 9 月と 2026-10-02 の作業で、1 件ずつの生成は 1 秒に約 130〜210 トークンから約 260〜670 トークンになりました
   (文章の種類によって違う)。[2026-09](docs/ja/updates/2026-09.md) と [2026-10-02](docs/ja/updates/2026-10-02.md) を参照してください。
 
@@ -85,7 +116,10 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 
 サーバーは `PORT`(既定 `8001`)で、モデル名 `flash-next` の OpenAI 互換 API を `/v1` 以下で提供します。
 全部の手順と設定: [必要なものと起動方法](docs/ja/updates/2026-10-27.md#必要なものと起動方法)と
-[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/d21289fb923ac65b7b913b73c6e32a2fa2601e7b/README.md)。
+[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/README.md)。
+
+任意: 公開の H4 ヘッドを使うには、H4 を入れたモデルのフォルダを作り、`TARGET_MODEL` をそこに向けます。ほかは変わりません。
+手順: [フォークで使う](docs/ja/updates/2026-11-30.md#フォークで使う)。
 
 ## 版と設定
 
@@ -97,6 +131,8 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 | `EXPERT_TIER_K=<K>`(任意) | MoE の層ごとに K 人の専門家を VRAM に置きます。既定は切 | [専門家の置き場](docs/ja/updates/2026-10-27.md#任意-専門家の置き場vram-を減らす) |
 | `HB_BUNDLE2=1`(フォークの既定) | 測った `wa` の構成のときに H35a と H38 の旗を設定します | [2026-11-08](docs/ja/updates/2026-11-08.md) |
 | `SGLANG_QSA_RELATIVE_PREFILL=1`(任意・実験中) | 100,000 トークンを大きく超える入力向けの QSA prefill の計算。既定は切。出力は完全には一致しません | [2026-11-12](docs/ja/updates/2026-11-12.md) |
+| 公開の MTP ヘッド H4(任意) | チェックポイントの先読み役を差し替えます。変わるのは速さで、答えは変わりません | [2026-11-30](docs/ja/updates/2026-11-30.md#フォークで使う) |
+| `h4-trims/`(任意・実験中) | H4 の先読みの繰り返しへの 5 つの patch。当てて有効にするまでは切。1 回の計算の時間 −0.46〜−0.63 %、全体の速さの差はぶれの範囲 | [フォークの `h4-trims/README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/h4-trims/README.md)(英語) |
 | `wa` 設定 | 先読み幅を自動で切り替え | [どうやって速くしたか](docs/ja/how-it-works.md) |
 | `w4` / `w16` 設定 | 先読み幅 4 / 先読み幅 16(過去の 9 月の表) | [2026-09](docs/ja/updates/2026-09.md) |
 
@@ -114,6 +150,8 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 - **1 か所からしか使われない専門家の計算の省略:** モデルの計算結果を変えます。`PRUNE_TAU=0` で無効にできます。
 - **2026-10-02:** 固定の手間の削減、温度ありの出力の正しさの修正、リジェクションサンプリング、指定したときだけの 524,288 トークンの文脈。
 - **2026-10-27:** 最大 4 件同時、メインメモリの階層型プレフィックスキャッシュ、先読み幅を自動調整する MTP 投機的デコード。
+- **2026-11-30:** 公開の MTP ヘッド(H4)。手元の本番の版だけ(まだ公開していない): 重みのファイルを直接・まとめて読む、
+  メインメモリのピン留めを別のスレッドで行う、NVFP4 のスケールの並べ替えを GPU で行う、などで起動を速くしました。
 
 全文: [`docs/ja/how-it-works.md`](docs/ja/how-it-works.md)。項目ごとの根拠: [`docs/optimizations.md`](docs/optimizations.md)(英語)。
 理屈の上限: [`docs/roofline.md`](docs/roofline.md)(英語)。
@@ -123,10 +161,12 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 失敗した実験も、採用したものと同じくらい役に立ちます。例: 標準の 8 ビット計算(CUTLASS W8A8 GEMM)、n-gram の先読み、
 重みを 4 ビット(NVFP4)にした GEMV、1 つの巨大な計算にまとめる方式(megakernel)、GPU の L2 キャッシュへの先読み。
 一覧: [`docs/ja/what-did-not-work.md`](docs/ja/what-did-not-work.md)。数字の全部: [`docs/rejected.md`](docs/rejected.md)(英語)。
+最新: 学習なしで 8 つの層を飛ばす方法は、生成は速くなりましたが精度が落ちました(GSM8K 200 問で 108 → 81)。
+2026-11-30 に取りやめました([詳しく](docs/ja/updates/2026-11-30.md#取りやめ-学習なしで層を飛ばす))。
 
 ## 自分で再現するには
 
-2026-10-27 のフォークは上の「動かし方」に従ってください。以下は過去の 2026-10-02 の構成を作り直す手順です。
+公開のフォーク(2026-10-27 のリリースとそのあとの変更)は、上の「動かし方」に従ってください。以下は過去の 2026-10-02 の構成を作り直す手順です。
 [`docs/reproduce.md`](docs/reproduce.md) に詳しい手順があります(英語)。概要: 土台フォークを取得 → `patches/sglang/apply.sh` →
 環境を作る → `patches/flashinfer/apply.sh` → モデルをダウンロード → 公開の候補単語の表 `tokenmaps/public/public_49152.pt` を使うか、自分で作る(`tokenmaps/`)→
 `launch/serve-fast.sh wa` で起動 → `bench/` の `fnbench` で計測。
@@ -150,8 +190,8 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 
 | したい事 | 読むページ |
 |---|---|
-| 今のリリースを動かす | [必要なものと起動方法](docs/ja/updates/2026-10-27.md#必要なものと起動方法)、[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/d21289fb923ac65b7b913b73c6e32a2fa2601e7b/README.md) |
-| 今の結果を全部見る | [2026-10-27 の計測結果](docs/ja/updates/2026-10-27.md#計測結果) |
+| 公開のフォークを動かす | [動かし方](#動かし方)、[必要なものと起動方法](docs/ja/updates/2026-10-27.md#必要なものと起動方法)、[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/README.md) |
+| 最新の結果を見る | [2026-11-30](docs/ja/updates/2026-11-30.md)。ジャンル別の表: [2026-10-27 の計測結果](docs/ja/updates/2026-10-27.md#計測結果) |
 | 過去の 2026-10-02 の構成を作り直す | [`docs/reproduce.md`](docs/reproduce.md)(英語) |
 | それぞれの工夫が何をするか知る | [`docs/optimizations.md`](docs/optimizations.md)(英語)、[`docs/ja/how-it-works.md`](docs/ja/how-it-works.md) |
 | 失敗したものを見る | [`docs/rejected.md`](docs/rejected.md)(英語)、[`docs/ja/what-did-not-work.md`](docs/ja/what-did-not-work.md) |
@@ -168,10 +208,11 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 
 | 日付 | 変わったこと | 全文 |
 |---|---|---|
-| 2026-11-30 | 公開の MTP ヘッド H4 を Hugging Face に。手元の本番の版の起動が約 170 秒 → 34〜37 秒(まだ公開のフォークにはない)。速さと精度の測り直し。層を飛ばす試みの取りやめ | [2026-11-30](docs/ja/updates/2026-11-30.md) |
+| 2026-11-30(最新) | 公開の MTP ヘッド H4 を Hugging Face に。手元の本番の版の起動が約 170 秒 → 34〜37 秒(まだ公開のフォークにはない)。速さと精度の測り直し。層を飛ばす試みの取りやめ | [2026-11-30](docs/ja/updates/2026-11-30.md) |
+| 2026-11-27 | フォークに H4 の先読みの繰り返しを軽くする任意の patch を追加(`h4-trims/`、既定は切) | [フォークの `h4-trims/README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/h4-trims/README.md)(英語) |
 | 2026-11-12 | フォークに実験中の QSA prefill の設定を追加(既定は切) | [2026-11-12](docs/ja/updates/2026-11-12.md) |
 | <a id="2026-年-11-月-8-日の束-2-公開準備"></a>2026-11-08 | 束 2 の公開準備: H35a と H38 の起動スクリプトの既定値、FlashInfer への H40 の patch | [2026-11-08](docs/ja/updates/2026-11-08.md) |
-| <a id="2026-年-10-月-27-日の更新"></a>2026-10-27 | フォークのリリース: 最大 4 件同時、normal と hyperpro の 2 つの版、任意の専門家の置き場 | [2026-10-27](docs/ja/updates/2026-10-27.md) |
+| <a id="2026-年-10-月-27-日の更新"></a>2026-10-27 | フォークのリリース(最後の全体のリリース): 最大 4 件同時、normal と hyperpro の 2 つの版、任意の専門家の置き場 | [2026-10-27](docs/ja/updates/2026-10-27.md) |
 | <a id="2026-年-10-月の更新"></a>2026-10-02 | 固定の手間の削減、温度ありの出力の正しさの修正、リジェクションサンプリング、524,288 トークンの文脈 | [2026-10-02](docs/ja/updates/2026-10-02.md) |
 | 2026-09 | 9 月の調査: `w4` / `w16` / `wa` の起動設定、見出しの表と最終版の表 | [2026-09](docs/ja/updates/2026-09.md) |
 
@@ -187,6 +228,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 - [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/de4b8e4d43b917e7706784d8bb445c9af86a3540) (revision `de4b8e4`): 元のモデル。LICENSE ファイルは Qwen Community License 1.0 で、一部の商用利用に条件があります。
 - [bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4/tree/df3922b21fc28a8604cc9b31451495690d155194) (revision `df3922b`): LICENSE ファイルは Qwen Community License 1.0 で、一部の商用利用に条件があります。
 - [RadixArk/Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/RadixArk/Qwen3.8-Flash-Next-NVFP4/tree/7b719225242aacd3dbd3f9407468c2ee9a9d2594) (revision `7b71922`): カードのライセンス欄は `other` で、条件は元のモデルを参照するように記載されています。
+- [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4/tree/cbae682eb40e1deac2991fd5691ad2a8835d7d15) (revision `cbae682`): 私たちの公開の MTP ヘッド。Qwen3.8-Flash-Next から作ったものなので、Apache-2.0 ではなく Qwen Community License 1.0 です。
 
 フォークでは、公開マップ 2 つと、それぞれの `.sources.json` の計 4 ファイルは、**Apache-2.0 ではなく CC BY-SA 4.0** です。帰属表示と出典の利用上の注意は、フォークの `THIRD_PARTY_NOTICES.md` を参照してください。
 

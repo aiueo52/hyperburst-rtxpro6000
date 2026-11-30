@@ -7,10 +7,23 @@
 This repository documents how we made **Qwen3.8-Flash-Next** (NVFP4 checkpoint) decode fast on
 **one NVIDIA RTX PRO 6000 Blackwell Max-Q (96 GB, 300–325 W)**, and what did *not* work along the way.
 It holds the patch series, the FlashInfer patches, the launch scripts, the benchmark harness,
-stripped result files and the engineering notes.
+stripped result files and the engineering notes. The code you run is in the fork
+[aiueo52/sglang-rtxpro6000](https://github.com/aiueo52/sglang-rtxpro6000/tree/flash-next-fast), branch `flash-next-fast`.
 
-The current release is on the fork's `flash-next-fast` branch (the 2026-10-27 update). It adds support
-for four concurrent requests with long context while retaining the single-request optimizations.
+## Status (2026-11-30)
+
+| what | where | state |
+|---|---|---|
+| **Code you can run** | the fork's `flash-next-fast` branch, latest commit `27c312c` (2026-11-27) | the 2026-10-27 release plus the smaller changes listed below. There has been no new full release since 2026-10-27. |
+| **Public MTP head H4** (new) | [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) on Hugging Face | a drop-in draft head trained on public data only: about ×1.13 at one request over the checkpoint's own head. Works with the public fork. |
+| **Faster start-up and decode** | our production build (a local tree on top of the fork) | **not published yet.** Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. |
+
+Changes in the public fork since the 2026-10-27 release:
+
+- 2026-11-08, bundle 2: H35a and H38 launcher defaults (`HB_BUNDLE2=1`) and the H40 FlashInfer patch; about +3 % in one measurement window.
+- 2026-11-10: the normal edition pins the HiCache host pool before the weights load.
+- 2026-11-12: `SGLANG_QSA_RELATIVE_PREFILL`, an experimental setting for very long prompts; off by default.
+- 2026-11-27: `h4-trims/`, five opt-in patches for the H4 draft loop; off by default.
 
 > **Built on [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000).**
 > The Flash-Next model code in that fork (QSA, hyper-connections, PLE, native MTP, the memory pool)
@@ -28,7 +41,34 @@ for four concurrent requests with long context while retaining the single-reques
 
 ## Results
 
-Final release, 2026-10-27, public components (the fork's public token maps and the stock MTP head).
+### Latest (2026-11-30)
+
+BetterBench 0.6.0 with the public components: the fork's public token maps and the checkpoint's own
+MTP head (not H4). One server start per row.
+
+| build | edition | c=1 decode tok/s | 4 concurrent, total tok/s | TTFT p50 at c=1 |
+|---|---|---:|---:|---:|
+| production build, 2026-11-30 (**not public yet**) | `normal` | 399.1 | 733.8 | 94 ms |
+| production build, 2026-11-30 (**not public yet**) | `hyperpro` ¹ | 399.4 | 709.9 | 91 ms |
+| public fork, 2026-10-27 release | `normal` | 369.9 | 710.2 | 101 ms |
+| public fork, 2026-10-27 release | `hyperpro` | 342.3 | 693.7 | 103 ms |
+
+¹ This run used `CONC=8` with the screen on; the other rows used `CONC=4` with the screen off.
+
+- **Public MTP head H4** against the checkpoint's own head: ×1.13 at one request (greedy: 415 vs 366 tok/s),
+  ×1.03–1.07 at 4 or 8 requests. Against our private head: within about −4 % to +3 %. These were separate runs
+  (normal edition, four domains, fixed output length), so do not compare them with the table above.
+- **Start-up**, production build: a cold start (weights evicted from the page cache, kernel caches already built)
+  went from about 170 s to about 34–37 s. The public fork was not timed this way.
+- **Accuracy**, production build: GSM8K, 200 problems, thinking off, strict scoring: normal 108/200
+  (2026-10-27 release: 106), hyperpro 114/200 (115).
+- One start per build: treat differences of a few percent as run-to-run noise.
+- All tables and conditions: [2026-11-30](docs/updates/2026-11-30.md).
+
+### Per-genre table (2026-10-27 release)
+
+This is the most recent per-genre table. It was measured on the 2026-10-27 release and has not been re-run
+on later builds. Public components (the fork's public token maps and the checkpoint's own MTP head).
 One request at a time, greedy, thinking on, screen off, one server start per build.
 Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per genre.
 
@@ -37,18 +77,9 @@ Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per gen
 | `normal` | 611 (529–680) | 279 (272–285) | 288 (265–371) | 382 (357–410) |
 | `hyperpro` | 657 (575–731) | 270 (259–294) | 288 (257–339) | 367 (350–389) |
 
-- BetterBench 0.6.0, same public components: c=1 decode 369.9 (normal) and 342.3 (hyperpro) tok/s;
-  4 concurrent, total 710.2 and 693.7 tok/s.
-- One start per build: treat differences of a few percent as run-to-run noise.
+- Full tables, acceptance and conditions: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results).
 - 2026-11-08, bundle 2: about +3% in one measurement window (431.0 → 443.6 tok/s, +2.91%),
   measured with a private MTP head, so absolute tok/s differ from the table; see [measurements and limitations](docs/bundle2-measurements.md).
-- Full tables, acceptance and conditions: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results).
-- 2026-11-30: a **public MTP head, H4**, retrained on public data only, is on Hugging Face:
-  [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) (Qwen Community License 1.0).
-  Against the stock head: ×1.13 at one request, ×1.03–1.07 at 4 or 8 requests. Against our private head:
-  within about −4 % to +3 %. Our production build now starts cold in about 34–37 s (was about 170 s; not in the public
-  fork yet) and, with the same public components as the table, reached c=1 decode 399.1 (normal) and 399.4 (hyperpro) tok/s.
-  See [2026-11-30](docs/updates/2026-11-30.md).
 - Older numbers: the historical September and 2026-10-02 work took single-request (batch size 1) decoding
   from about **130–210 tokens/s** to **about 260–670 tokens/s**, depending on the kind of text being
   generated; see [2026-09](docs/updates/2026-09.md) and [2026-10-02](docs/updates/2026-10-02.md).
@@ -90,7 +121,10 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # FLASH_NEXT_EDITION=hyp
 
 The server serves the OpenAI-compatible API under `/v1` on `PORT` (default `8001`) with the model
 name `flash-next`. All steps and settings: [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run)
-and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/d21289fb923ac65b7b913b73c6e32a2fa2601e7b/README.md).
+and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/README.md).
+
+Optional: to use the public H4 head, make a model folder with it and point `TARGET_MODEL` there; nothing
+else changes. Steps: [Using it with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork).
 
 ## Editions and options
 
@@ -102,6 +136,8 @@ and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/d21289fb
 | `EXPERT_TIER_K=<K>` (opt-in) | keeps K routed experts per MoE layer in VRAM; off by default | [Expert tier](docs/updates/2026-10-27.md#optional-expert-tier-lower-vram) |
 | `HB_BUNDLE2=1` (fork default) | supplies the H35a and H38 flags for the measured `wa` configuration | [2026-11-08](docs/updates/2026-11-08.md) |
 | `SGLANG_QSA_RELATIVE_PREFILL=1` (opt-in, experimental) | request-relative QSA prefill for contexts well above 100,000 tokens; off by default, not bit-exact | [2026-11-12](docs/updates/2026-11-12.md) |
+| public MTP head H4 (optional) | replaces the checkpoint's draft head; changes the speed, not the answers | [2026-11-30](docs/updates/2026-11-30.md#using-it-with-the-fork) |
+| `h4-trims/` (opt-in, experimental) | five patches for the H4 draft loop, off until applied and switched on; step time −0.46 to −0.63 %, throughput change within noise | [fork `h4-trims/README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/h4-trims/README.md) |
 | `wa` profile | adaptive draft width | [How it works](docs/how-it-works.md) |
 | `w4` / `w16` profiles | draft width 4 / draft width 16 (historical September tables) | [2026-09](docs/updates/2026-09.md) |
 
@@ -120,6 +156,8 @@ from DRAM. Speed comes from two multipliers: **tokens accepted per step** (specu
 - **2026-10-02:** fixed-cost cuts, sampling fidelity fixes, rejection sampling, opt-in 524,288-token context.
 - **2026-10-27:** up to 4 concurrent requests, a hierarchical prefix cache in host RAM, and MTP
   speculative decoding with an adaptive draft length.
+- **2026-11-30:** a public MTP head (H4). In the production build only (not public yet): faster start-up
+  from direct and bulk weight reads, host-memory pinning on worker threads and the NVFP4 scale swizzle on the GPU.
 
 Full text: [`docs/how-it-works.md`](docs/how-it-works.md). Evidence per item:
 [`docs/optimizations.md`](docs/optimizations.md). Bandwidth floor: [`docs/roofline.md`](docs/roofline.md).
@@ -129,10 +167,12 @@ Full text: [`docs/how-it-works.md`](docs/how-it-works.md). Evidence per item:
 Rejected experiments are as useful as the adopted ones. Examples: dense FP8 via CUTLASS W8A8 GEMM,
 n-gram drafting, NVFP4 dense GEMVs, a persistent megakernel and L2-cache prefetch.
 Summary table: [`docs/what-did-not-work.md`](docs/what-did-not-work.md); all numbers: [`docs/rejected.md`](docs/rejected.md).
+Latest: a training-free skip of eight layers made decoding faster but lost accuracy (GSM8K 108 → 81 of 200),
+so we removed it on 2026-11-30 ([details](docs/updates/2026-11-30.md#rejected-training-free-layer-skip)).
 
 ## Reproduce
 
-For the 2026-10-27 fork, use the Quick start above. The following recipe rebuilds the historical 2026-10-02
+For the public fork (the 2026-10-27 release and later changes), use the Quick start above. The following recipe rebuilds the historical 2026-10-02
 configuration; see [`docs/reproduce.md`](docs/reproduce.md). In short: clone the base fork, `patches/sglang/apply.sh`,
 build its venv, `patches/flashinfer/apply.sh`, download the NVFP4 checkpoint, use the public token map
 `tokenmaps/public/public_49152.pt` or build your own (`tokenmaps/`), then `SGLANG_DIR=… TOKEN_MAP=… launch/serve-fast.sh wa` and measure with `bench/`
@@ -157,8 +197,8 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | I want to | read |
 |---|---|
-| run the current release | [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/d21289fb923ac65b7b913b73c6e32a2fa2601e7b/README.md) |
-| see all current results | [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results) |
+| run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/README.md) |
+| see the latest results | [2026-11-30](docs/updates/2026-11-30.md); per-genre table: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results) |
 | rebuild the historical 2026-10-02 stack | [`docs/reproduce.md`](docs/reproduce.md) |
 | know what each optimisation does | [`docs/optimizations.md`](docs/optimizations.md), [`docs/how-it-works.md`](docs/how-it-works.md) |
 | see what failed | [`docs/rejected.md`](docs/rejected.md), [`docs/what-did-not-work.md`](docs/what-did-not-work.md) |
@@ -175,10 +215,11 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | date | what changed | full section |
 |---|---|---|
-| 2026-11-30 | public MTP head H4 on Hugging Face; production-build start-up about 170 s → 34–37 s (not in the public fork yet); new speed and accuracy runs; rejected layer skip | [2026-11-30](docs/updates/2026-11-30.md) |
+| 2026-11-30 (latest) | public MTP head H4 on Hugging Face; production-build start-up about 170 s → 34–37 s (not in the public fork yet); new speed and accuracy runs; rejected layer skip | [2026-11-30](docs/updates/2026-11-30.md) |
+| 2026-11-27 | five opt-in trims for the H4 draft loop in the fork (`h4-trims/`), off by default | [fork `h4-trims/README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/h4-trims/README.md) |
 | 2026-11-12 | experimental QSA relative prefill setting in the fork, off by default | [2026-11-12](docs/updates/2026-11-12.md) |
 | <a id="2026-11-08-bundle-2-preparation"></a>2026-11-08 | bundle 2 preparation: H35a and H38 launcher defaults, H40 FlashInfer patch | [2026-11-08](docs/updates/2026-11-08.md) |
-| <a id="2026-10-27-update"></a>2026-10-27 | fork release: up to 4 concurrent requests, normal and hyperpro editions, optional expert tier | [2026-10-27](docs/updates/2026-10-27.md) |
+| <a id="2026-10-27-update"></a>2026-10-27 | fork release (the last full release): up to 4 concurrent requests, normal and hyperpro editions, optional expert tier | [2026-10-27](docs/updates/2026-10-27.md) |
 | <a id="2026-10-update"></a>2026-10-02 | fixed-cost cuts, sampling fixes, rejection sampling, 524,288-token context | [2026-10-02](docs/updates/2026-10-02.md) |
 | 2026-09 | September study: `w4` / `w16` / `wa` profiles, headline and final tables | [2026-09](docs/updates/2026-09.md) |
 
@@ -194,6 +235,7 @@ Model weights have separate terms from this code. Read the model cards and linke
 - [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/de4b8e4d43b917e7706784d8bb445c9af86a3540) (revision `de4b8e4`): the source model. Its LICENSE file is the Qwen Community License 1.0, which sets conditions on some commercial uses.
 - [bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4/tree/df3922b21fc28a8604cc9b31451495690d155194) (revision `df3922b`): its LICENSE file is the Qwen Community License 1.0, which sets conditions on some commercial uses.
 - [RadixArk/Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/RadixArk/Qwen3.8-Flash-Next-NVFP4/tree/7b719225242aacd3dbd3f9407468c2ee9a9d2594) (revision `7b71922`): its card lists the license as `other` and refers to the source model for terms.
+- [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4/tree/cbae682eb40e1deac2991fd5691ad2a8835d7d15) (revision `cbae682`): our public MTP head. It is a derivative of Qwen3.8-Flash-Next and is under the Qwen Community License 1.0, not Apache-2.0.
 
 In the fork: the two public maps and their two `.sources.json` files are offered under **CC BY-SA 4.0, not Apache-2.0**; see the attributions and source-use caveats in the fork's `THIRD_PARTY_NOTICES.md`.
 
