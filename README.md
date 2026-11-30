@@ -14,9 +14,9 @@ stripped result files and the engineering notes. The code you run is in the fork
 
 | what | where | state |
 |---|---|---|
-| **Code you can run** | the fork's `flash-next-fast` branch, latest commit [`b4dab6f`](https://github.com/aiueo52/sglang-rtxpro6000/commit/b4dab6f5cf14237f975c047dad8df70eddc98ee4) (2026-11-30) | the 2026-10-27 release plus the changes listed below, now including the start-up and decode changes of our production build. There has been no new full release since 2026-10-27. |
+| **Code you can run** | the fork's `flash-next-fast` branch, latest commit [`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7) (2026-12-01) | the 2026-10-27 release plus the changes listed below, now including the start-up and decode changes of our production build. There has been no new full release since 2026-10-27. |
 | **Public MTP head H4** (new) | [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) on Hugging Face | a drop-in draft head trained on public data only: about ×1.13 at one request over the checkpoint's own head. Works with the public fork. |
-| **Faster start-up and decode** | measured on our production build; **in the public fork since 2026-11-30** (`0a75869`) | Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. A few settings tied to our machine are not in the fork, and the fork itself has not been measured yet ([details](docs/updates/2026-11-30.md#in-the-public-fork)). |
+| **Faster start-up and decode** | measured on our production build; **in the public fork since 2026-11-30** (`0a75869`) | Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. A few settings tied to our machine are not in the fork. The fork itself, measured on 2026-12-01: c=1 decode 392–395 tok/s, within 2 % of our build, and a cold start of 34.5 s ([details](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01)). |
 
 Changes in the public fork since the 2026-10-27 release:
 
@@ -25,6 +25,7 @@ Changes in the public fork since the 2026-10-27 release:
 - 2026-11-12: `SGLANG_QSA_RELATIVE_PREFILL`, an experimental setting for very long prompts; off by default.
 - 2026-11-27: `h4-trims/`, five opt-in patches for the H4 draft loop; off by default.
 - 2026-11-30: the start-up and decode changes of our production build (five commits, [`0a75869`](https://github.com/aiueo52/sglang-rtxpro6000/commit/0a758694db631d9a303d014682eb66f3631e82e2)). The start-up switches and trims 1–4 of `h4-trims/` are on by default; two new defaults change the output slightly ([details](docs/updates/2026-11-30.md#in-the-public-fork)).
+- 2026-12-01: hyperpro also gets bundle 2's two draft-side defaults, as in our build since 2026-11-09 ([`9d2c24f`](https://github.com/aiueo52/sglang-rtxpro6000/commit/9d2c24fd20ca503d9fe82789fd0d54418329563e)); the `wa` launch no longer adds two logging flags ([`b0d4b85`](https://github.com/aiueo52/sglang-rtxpro6000/commit/b0d4b858acc140da95fc9ae1eb840a9f168e8550)); Python now caches bytecode, which took about 4 s off the fork's cold start ([`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7)).
 
 > **Built on [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000).**
 > The Flash-Next model code in that fork (QSA, hyper-connections, PLE, native MTP, the memory pool)
@@ -51,19 +52,25 @@ MTP head (not H4). One server start per row.
 |---|---|---:|---:|---:|
 | production build, 2026-11-30 ² | `normal` | 399.1 | 733.8 | 94 ms |
 | production build, 2026-11-30 ² | `hyperpro` ¹ | 399.4 | 709.9 | 91 ms |
+| public fork, 2026-12-01 ³ | `normal` | 391.8 | 734.2 | 93 ms |
+| public fork, 2026-12-01 ³ | `hyperpro` ¹ | 394.8 | 724.2 | 93 ms |
 | public fork, 2026-10-27 release | `normal` | 369.9 | 710.2 | 101 ms |
 | public fork, 2026-10-27 release | `hyperpro` | 342.3 | 693.7 | 103 ms |
 
-¹ This run used `CONC=8` with the screen on; the other rows used `CONC=4` with the screen off.
+¹ These runs used `CONC=8`; the 2026-11-30 one had the screen on. The other rows used `CONC=4`. All other runs had the screen off.
 
 ² Its start-up and decode changes went into the public fork on 2026-11-30, except a few settings tied to our machine ([list](docs/updates/2026-11-30.md#in-the-public-fork));
-the fork itself has not been measured yet.
+the fork itself is in the rows marked ³.
+
+³ Fork commits `0a75869` (normal) and `9d2c24f` (hyperpro), measured on 2026-12-01; the hyperpro run started from the kernel-tuning
+cache of the production run. 32k prefill: −4 % (normal; tactic rows are off in the fork) and +1.5 % (hyperpro) against the production rows
+([details](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01)).
 
 - **Public MTP head H4** against the checkpoint's own head: ×1.13 at one request (greedy: 415 vs 366 tok/s),
   ×1.03–1.07 at 4 or 8 requests. Against our private head: within about −4 % to +3 %. These were separate runs
   (normal edition, four domains, fixed output length), so do not compare them with the table above.
 - **Start-up**, production build: a cold start (weights evicted from the page cache, kernel caches already built)
-  went from about 170 s to about 34–37 s. The public fork, which now has these changes, has not been timed yet.
+  went from about 170 s to about 34–37 s. The public fork (`3affa62`) measured 34.5 s with the screen off ([details](docs/updates/2026-11-30.md#start-up-time)).
 - **Accuracy**, production build: GSM8K, 200 problems, thinking off, strict scoring: normal 108/200
   (2026-10-27 release: 106), hyperpro 114/200 (115).
 - One start per build: treat differences of a few percent as run-to-run noise.
@@ -125,7 +132,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # FLASH_NEXT_EDITION=hyp
 
 The server serves the OpenAI-compatible API under `/v1` on `PORT` (default `8001`) with the model
 name `flash-next`. All steps and settings: [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run)
-and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/b4dab6f5cf14237f975c047dad8df70eddc98ee4/README.md).
+and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/3affa62c6778b15a1d8f457e21bae32aaaf78aa7/README.md).
 
 Optional: to use the public H4 head, make a model folder with it and point `TARGET_MODEL` there; nothing
 else changes. Steps: [Using it with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork).
@@ -192,7 +199,8 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
   ([2026-11-30](docs/updates/2026-11-30.md#public-mtp-head-h4)).
 - **Production build vs fork.** The 2026-11-30 start-up, speed and accuracy numbers come from our local tree on top of
   the fork. Its start-up and decode changes went into the public fork on 2026-11-30, except tactic rows (tied to our
-  machine's FlashInfer build); the fork itself has not been measured yet.
+  machine's FlashInfer build). The fork itself, measured on 2026-12-01, is within about 2 % of our build at c=1 and 4 concurrent;
+  its 32k prefill is 4 % lower in the normal edition, where tactic rows matter.
 - **Workloads are narrow.** Thinking is on, so most counted tokens are reasoning text.
 - **Noise.** The GPU also drives a 4K 160 Hz desktop. Comparisons were made within one session.
 - **Greedy is not bit-reproducible:** atomic adds make outputs and acceptance vary run to run.
@@ -202,7 +210,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | I want to | read |
 |---|---|
-| run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/b4dab6f5cf14237f975c047dad8df70eddc98ee4/README.md) |
+| run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/3affa62c6778b15a1d8f457e21bae32aaaf78aa7/README.md) |
 | see the latest results | [2026-11-30](docs/updates/2026-11-30.md); per-genre table: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results) |
 | rebuild the historical 2026-10-02 stack | [`docs/reproduce.md`](docs/reproduce.md) |
 | know what each optimisation does | [`docs/optimizations.md`](docs/optimizations.md), [`docs/how-it-works.md`](docs/how-it-works.md) |
