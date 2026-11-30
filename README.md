@@ -14,9 +14,9 @@ stripped result files and the engineering notes. The code you run is in the fork
 
 | what | where | state |
 |---|---|---|
-| **Code you can run** | the fork's `flash-next-fast` branch, latest commit [`0a75869`](https://github.com/aiueo52/sglang-rtxpro6000/commit/0a758694db631d9a303d014682eb66f3631e82e2) (2026-11-30) | the 2026-10-27 release plus the changes listed below, now including the start-up and decode changes of our production build. There has been no new full release since 2026-10-27. |
+| **Code you can run** | the fork's `flash-next-fast` branch, latest commit [`b4dab6f`](https://github.com/aiueo52/sglang-rtxpro6000/commit/b4dab6f5cf14237f975c047dad8df70eddc98ee4) (2026-11-30) | the 2026-10-27 release plus the changes listed below, now including the start-up and decode changes of our production build. There has been no new full release since 2026-10-27. |
 | **Public MTP head H4** (new) | [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) on Hugging Face | a drop-in draft head trained on public data only: about ×1.13 at one request over the checkpoint's own head. Works with the public fork. |
-| **Faster start-up and decode** | measured on our production build; **in the public fork since 2026-11-30** (`0a75869`) | Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. One decode setting tied to our machine is not in the fork, and the fork itself has not been measured yet ([details](docs/updates/2026-11-30.md#in-the-public-fork)). |
+| **Faster start-up and decode** | measured on our production build; **in the public fork since 2026-11-30** (`0a75869`) | Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. A few settings tied to our machine are not in the fork, and the fork itself has not been measured yet ([details](docs/updates/2026-11-30.md#in-the-public-fork)). |
 
 Changes in the public fork since the 2026-10-27 release:
 
@@ -56,7 +56,7 @@ MTP head (not H4). One server start per row.
 
 ¹ This run used `CONC=8` with the screen on; the other rows used `CONC=4` with the screen off.
 
-² Its start-up and decode changes went into the public fork on 2026-11-30, except one setting tied to our machine;
+² Its start-up and decode changes went into the public fork on 2026-11-30, except a few settings tied to our machine ([list](docs/updates/2026-11-30.md#in-the-public-fork));
 the fork itself has not been measured yet.
 
 - **Public MTP head H4** against the checkpoint's own head: ×1.13 at one request (greedy: 415 vs 366 tok/s),
@@ -125,7 +125,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # FLASH_NEXT_EDITION=hyp
 
 The server serves the OpenAI-compatible API under `/v1` on `PORT` (default `8001`) with the model
 name `flash-next`. All steps and settings: [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run)
-and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/README.md).
+and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/b4dab6f5cf14237f975c047dad8df70eddc98ee4/README.md).
 
 Optional: to use the public H4 head, make a model folder with it and point `TARGET_MODEL` there; nothing
 else changes. Steps: [Using it with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork).
@@ -136,12 +136,12 @@ else changes. Steps: [Using it with the fork](docs/updates/2026-11-30.md#using-i
 |---|---|---|
 | `normal` edition (default) | Qwen3.8-Flash-Next NVFP4 | [2026-10-27](docs/updates/2026-10-27.md) |
 | `hyperpro` edition | ThinkingCap (Qwen3.8-Flash-Next NVFP4); OEA on | [Live OEA control](docs/updates/2026-10-27.md#live-oea-control-hyperpro) |
-| `CONC=4` (default) / `CONC=1` | `CONC=1` is not a one-request admission limit; `CONC=6` is unvalidated | [Concurrency](docs/updates/2026-10-27.md#concurrency-and-adaptive-settings) |
-| `EXPERT_TIER_K=<K>` (opt-in) | keeps K routed experts per MoE layer in VRAM; off by default | [Expert tier](docs/updates/2026-10-27.md#optional-expert-tier-lower-vram) |
+| `CONC=4` (default) / `CONC=8` / `CONC=1` | `CONC=8` uses `adaptive/w16_c8.json`; `CONC=1` is not a one-request admission limit; `CONC=6` is unvalidated | [Concurrency](docs/updates/2026-10-27.md#concurrency-and-adaptive-settings) |
+| `EXPERT_TIER_K=<K>` (opt-in) | keeps K routed experts per MoE layer in VRAM; off by default; refused when FlashInfer-VT carries the H40 patch of 2026-11-08 (rebuild without it first) | [Expert tier](docs/updates/2026-10-27.md#optional-expert-tier-lower-vram) |
 | `HB_BUNDLE2=1` (fork default) | supplies the H35a and H38 flags for the measured `wa` configuration | [2026-11-08](docs/updates/2026-11-08.md) |
 | `SGLANG_QSA_RELATIVE_PREFILL=1` (opt-in, experimental) | request-relative QSA prefill for contexts well above 100,000 tokens; off by default, not bit-exact | [2026-11-12](docs/updates/2026-11-12.md) |
 | public MTP head H4 (optional) | replaces the checkpoint's draft head; changes the speed, not the answers | [2026-11-30](docs/updates/2026-11-30.md#using-it-with-the-fork) |
-| `h4-trims/` (opt-in, experimental) | five patches for the H4 draft loop, off until applied and switched on; step time −0.46 to −0.63 %, throughput change within noise | [fork `h4-trims/README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/h4-trims/README.md) |
+| H4 draft-loop trims (fork default since 2026-11-30) | trims 1–4 are built in and on (`HBMTP_PB_TRIMn=0` turns one off); trim 5 stays off; same output; step time −0.46 to −0.63 % in the patch measurement, throughput change within noise | [fork `h4-trims/README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/b4dab6f5cf14237f975c047dad8df70eddc98ee4/h4-trims/README.md) |
 | `wa` profile | adaptive draft width | [How it works](docs/how-it-works.md) |
 | `w4` / `w16` profiles | draft width 4 / draft width 16 (historical September tables) | [2026-09](docs/updates/2026-09.md) |
 
@@ -202,7 +202,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | I want to | read |
 |---|---|
-| run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/27c312ce9ce8d051e07689e96afe9f4a23d7c324/README.md) |
+| run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/b4dab6f5cf14237f975c047dad8df70eddc98ee4/README.md) |
 | see the latest results | [2026-11-30](docs/updates/2026-11-30.md); per-genre table: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results) |
 | rebuild the historical 2026-10-02 stack | [`docs/reproduce.md`](docs/reproduce.md) |
 | know what each optimisation does | [`docs/optimizations.md`](docs/optimizations.md), [`docs/how-it-works.md`](docs/how-it-works.md) |

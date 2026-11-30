@@ -49,7 +49,7 @@
   },
   "env": {
     "timestamp": "2026-10-07T05:01:28+0900",
-    "host": "aiueo52-System-Product-Name",
+    "host": "workstation",
     "os": "Linux-7.0.0-34-generic-x86_64-with-glibc2.39",
     "python": "3.12.13",
     "endpoint": "http://127.0.0.1:30000/v1",

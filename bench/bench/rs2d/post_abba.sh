@@ -4,11 +4,11 @@
 # clocks and display load per arm phase, and the greedy verify graph span per arm. Full output in <dir>/post.log;
 # stdout: one line per fit (bench/rs2d/post_summary.py).
 set -uo pipefail
-cd ~/tools/flash-next-bench
+cd ~/tools/flash-next-bench || exit 1
 DIR=${1:-runs/rs2d-abba}
 LABELS="A1 B1 B2 A2 B3 A3 A4 B4"
 PY=~/tools/sglang-rtxpro6000/.venv/bin/python
-SPLIT=$DIR/by_workload; rm -rf $SPLIT; mkdir -p $SPLIT
+SPLIT="$DIR/by_workload"; rm -rf -- "$SPLIT"; mkdir -p -- "$SPLIT"
 for L in $LABELS; do
   for S in lmstudio greedy; do
     $PY -c '

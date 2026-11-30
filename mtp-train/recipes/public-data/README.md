@@ -140,6 +140,10 @@ patch -d "$WORK/fork-dump" -p1 < "$R/dump-hook.patch"
   --dump-dir "$WORK/dump"
 ```
 
+The dump server gets a fresh random admin key on its command line (the 2026-10-27 checkout cannot take it
+from the environment), so other local users can read it with `ps` while the server runs. Run the dump on a
+machine you do not share with other users.
+
 `dump_server.py` resolves the release's `w4` profile with `serve-fast.sh --print`
 and runs it in the foreground as in the reported run: one request at a time,
 radix cache and CUDA graphs off, a 4,096-token context, 2,048-token chunked
