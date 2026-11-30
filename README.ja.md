@@ -39,6 +39,12 @@ AI の言語モデル **Qwen3.8-Flash-Next**(NVFP4 という 4 ビット形式�
 - 2026-11-08 の束 2: 1 枠の測りで約 +3%(431.0 → 443.6 tok/s、+2.91%)。これは非公開の MTP ヘッドで測った数字なので、
   上の表とは t/s の絶対値が違います。[測定と但し書き](docs/bundle2-measurements.md)(英語)を参照してください。
 - 全部の表・当たり数・条件: [2026-10-27 の計測結果](docs/ja/updates/2026-10-27.md#計測結果)。
+- 2026-11-30: 公開のデータだけで学習し直した**公開の MTP ヘッド H4** を Hugging Face に置きました:
+  [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4)(Qwen Community License 1.0)。
+  元のヘッドと比べて 1 件で 1.13 倍、4 件・8 件で 1.03〜1.07 倍。私たちの非公開のヘッドとは約 −4 %〜+3 % の差です。
+  手元の本番の版は、冷えた状態から約 34 秒で起動するようになり(前は約 170 秒。まだ公開のフォークには入っていません)、
+  上の表と同じ公開の部品で c=1 の生成 399.1(normal)と 399.4(hyperpro)tok/s でした。
+  [2026-11-30](docs/ja/updates/2026-11-30.md) を参照してください。
 - 古い数字: 過去の 9 月と 2026-10-02 の作業で、1 件ずつの生成は 1 秒に約 130〜210 トークンから約 260〜670 トークンになりました
   (文章の種類によって違う)。[2026-09](docs/ja/updates/2026-09.md) と [2026-10-02](docs/ja/updates/2026-10-02.md) を参照してください。
 
@@ -129,8 +135,12 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 
 全部の一覧(過去の 9 月と 2026-10-02 の構成): [`docs/ja/limitations.md`](docs/ja/limitations.md)。
 
-- **公開していないもの。** 追加学習した先読み役(MTP ヘッド)と非公開の候補単語の表は公開していません。
+- **公開していないもの。** 非公開のデータで追加学習した先読み役(MTP ヘッド)と非公開の候補単語の表は公開していません。
   計測では、公開の部品のほうが遅い結果でした(数字は各更新のページ)。
+  公開のデータで学習した [H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) は、非公開のヘッドの約 −4 %〜+3 % です
+  ([2026-11-30](docs/ja/updates/2026-11-30.md#公開の-mtp-ヘッドh4))。
+- **未公開の変更。** 2026-11-30 の起動・速さ・精度の数字は、フォークの上に積んだ手元の木で測りました。
+  この木には、まだ公開のフォークに入っていない変更があります。
 - **問題文の種類が少ない。** 「考える」モード ON なので、数えたトークンの大半は考えている途中の文字です。
 - **計測のぶれ。** 同じ GPU で 4K・160 Hz の画面も表示しています。比較は同じ時間帯に行いました。
 - **毎回まったく同じ答えにはならない。** 一部の計算が足し算の順番に依存するため、greedy 設定でも出力や当たりが少し変わります。
@@ -148,6 +158,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 | 速さの上限を知る | [`docs/roofline.md`](docs/roofline.md)(英語) |
 | 数字の測り方を確かめる | [`docs/measurement.md`](docs/measurement.md)(英語)、[`docs/ja/limitations.md`](docs/ja/limitations.md) |
 | 自分の候補単語の表を作る | [`tokenmaps/README.md`](tokenmaps/README.md)(英語) |
+| 公開の MTP ヘッドを使う | [Hugging Face の H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4)、[フォークでの使い方](docs/ja/updates/2026-11-30.md#フォークで使う) |
 | 自分の MTP ヘッドを学習する | [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md)、[`docs/public-data-mtp-head.md`](docs/public-data-mtp-head.md)(英語) |
 | 日付つきの経緯を読む | [`docs/timeline.md`](docs/timeline.md)、[`docs/lab-notes/`](docs/lab-notes/)(英語) |
 | このリポジトリのファイルを探す | [`docs/ja/repository-layout.md`](docs/ja/repository-layout.md) |
@@ -157,6 +168,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 
 | 日付 | 変わったこと | 全文 |
 |---|---|---|
+| 2026-11-30 | 公開の MTP ヘッド H4 を Hugging Face に。手元の本番の版の起動が約 170 秒 → 34 秒(まだ公開のフォークにはない)。速さと精度の測り直し。層を飛ばす試みの取りやめ | [2026-11-30](docs/ja/updates/2026-11-30.md) |
 | 2026-11-12 | フォークに実験中の QSA prefill の設定を追加(既定は切) | [2026-11-12](docs/ja/updates/2026-11-12.md) |
 | <a id="2026-年-11-月-8-日の束-2-公開準備"></a>2026-11-08 | 束 2 の公開準備: H35a と H38 の起動スクリプトの既定値、FlashInfer への H40 の patch | [2026-11-08](docs/ja/updates/2026-11-08.md) |
 | <a id="2026-年-10-月-27-日の更新"></a>2026-10-27 | フォークのリリース: 最大 4 件同時、normal と hyperpro の 2 つの版、任意の専門家の置き場 | [2026-10-27](docs/ja/updates/2026-10-27.md) |

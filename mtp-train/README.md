@@ -9,7 +9,10 @@ server loads unchanged.
 The step-by-step guide, including hardware needs and the recipe that produced the measured head,
 is [`../docs/train-your-own-mtp-head.md`](../docs/train-your-own-mtp-head.md). The fine-tuned heads
 used for the published measurements were trained on the author's private data and are **not**
-included; this directory contains only code, and tests that use synthetic data.
+included; this directory contains only code, and tests that use synthetic data. A head retrained
+on public data only, H4, is published separately on Hugging Face under the Qwen Community License
+1.0: [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4)
+(see [`../docs/updates/2026-11-30.md`](../docs/updates/2026-11-30.md#public-mtp-head-h4)).
 
 ## Layout
 

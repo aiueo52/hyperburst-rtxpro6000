@@ -43,6 +43,12 @@ Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per gen
 - 2026-11-08, bundle 2: about +3% in one measurement window (431.0 → 443.6 tok/s, +2.91%),
   measured with a private MTP head, so absolute tok/s differ from the table; see [measurements and limitations](docs/bundle2-measurements.md).
 - Full tables, acceptance and conditions: [2026-10-27 measured results](docs/updates/2026-10-27.md#measured-results).
+- 2026-11-30: a **public MTP head, H4**, retrained on public data only, is on Hugging Face:
+  [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) (Qwen Community License 1.0).
+  Against the stock head: ×1.13 at one request, ×1.03–1.07 at 4 or 8 requests. Against our private head:
+  within about −4 % to +3 %. Our production build now starts cold in about 34 s (was about 170 s; not in the public
+  fork yet) and, with the same public components as the table, reached c=1 decode 399.1 (normal) and 399.4 (hyperpro) tok/s.
+  See [2026-11-30](docs/updates/2026-11-30.md).
 - Older numbers: the historical September and 2026-10-02 work took single-request (batch size 1) decoding
   from about **130–210 tokens/s** to **about 260–670 tokens/s**, depending on the kind of text being
   generated; see [2026-09](docs/updates/2026-09.md) and [2026-10-02](docs/updates/2026-10-02.md).
@@ -136,8 +142,12 @@ build its venv, `patches/flashinfer/apply.sh`, download the NVFP4 checkpoint, us
 
 Full list (historical September and 2026-10-02 configurations): [`docs/limitations.md`](docs/limitations.md).
 
-- **Private components.** The fine-tuned MTP heads and private token maps are not published.
+- **Private components.** Our fine-tuned MTP heads (trained on private data) and private token maps are not published.
   The public components were slower in the measured runs (numbers in the updates).
+  A public-data head, [H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4), comes within about −4 % to +3 % of our private head
+  ([2026-11-30](docs/updates/2026-11-30.md#public-mtp-head-h4)).
+- **Unpublished changes.** The 2026-11-30 start-up, speed and accuracy numbers come from our local tree on top of
+  the fork, which has changes that are not in the public fork yet.
 - **Workloads are narrow.** Thinking is on, so most counted tokens are reasoning text.
 - **Noise.** The GPU also drives a 4K 160 Hz desktop. Comparisons were made within one session.
 - **Greedy is not bit-reproducible:** atomic adds make outputs and acceptance vary run to run.
@@ -155,6 +165,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 | understand the speed limit | [`docs/roofline.md`](docs/roofline.md) |
 | check how numbers were measured | [`docs/measurement.md`](docs/measurement.md), [`docs/limitations.md`](docs/limitations.md) |
 | build my own token map | [`tokenmaps/README.md`](tokenmaps/README.md) |
+| use a public MTP head | [H4 on Hugging Face](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4), [how to use it with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork) |
 | train my own MTP head | [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md), [`docs/public-data-mtp-head.md`](docs/public-data-mtp-head.md) |
 | read the dated history | [`docs/timeline.md`](docs/timeline.md), [`docs/lab-notes/`](docs/lab-notes/) |
 | find a file in this repository | [`docs/repository-layout.md`](docs/repository-layout.md) |
@@ -164,6 +175,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | date | what changed | full section |
 |---|---|---|
+| 2026-11-30 | public MTP head H4 on Hugging Face; production-build start-up about 170 s → 34 s (not in the public fork yet); new speed and accuracy runs; rejected layer skip | [2026-11-30](docs/updates/2026-11-30.md) |
 | 2026-11-12 | experimental QSA relative prefill setting in the fork, off by default | [2026-11-12](docs/updates/2026-11-12.md) |
 | <a id="2026-11-08-bundle-2-preparation"></a>2026-11-08 | bundle 2 preparation: H35a and H38 launcher defaults, H40 FlashInfer patch | [2026-11-08](docs/updates/2026-11-08.md) |
 | <a id="2026-10-27-update"></a>2026-10-27 | fork release: up to 4 concurrent requests, normal and hyperpro editions, optional expert tier | [2026-10-27](docs/updates/2026-10-27.md) |

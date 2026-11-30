@@ -6,8 +6,11 @@ The public-components results use the checkpoint's stock MTP head instead. This 
 third option: a head retrained **only on public data**, that is, public prompts and the model's own
 continuations of them. It gives the method, the scripts and the result of one run.
 
-- **No weights are published.** A retrained head is a derivative of the model weights. Build your
+- **This run's weights are not published.** A retrained head is a derivative of the model weights. Build your
   own with the scripts in [`mtp-train/recipes/public-data/`](../mtp-train/recipes/public-data/).
+  A later, larger public-data head, **H4**, is published on Hugging Face under the Qwen Community
+  License 1.0: [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4); see
+  [2026-11-30](updates/2026-11-30.md#public-mtp-head-h4).
 - **No data is published.** The scripts fetch the public sources at pinned revisions and rebuild
   the prompt set. The continuations come from your own server.
 - **One run.** All numbers below come from one training run and one server A/B on one machine
