@@ -46,7 +46,7 @@ Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per gen
 - 2026-11-30: a **public MTP head, H4**, retrained on public data only, is on Hugging Face:
   [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) (Qwen Community License 1.0).
   Against the stock head: ×1.13 at one request, ×1.03–1.07 at 4 or 8 requests. Against our private head:
-  within about −4 % to +3 %. Our production build now starts cold in about 34 s (was about 170 s; not in the public
+  within about −4 % to +3 %. Our production build now starts cold in about 34–37 s (was about 170 s; not in the public
   fork yet) and, with the same public components as the table, reached c=1 decode 399.1 (normal) and 399.4 (hyperpro) tok/s.
   See [2026-11-30](docs/updates/2026-11-30.md).
 - Older numbers: the historical September and 2026-10-02 work took single-request (batch size 1) decoding
@@ -175,7 +175,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | date | what changed | full section |
 |---|---|---|
-| 2026-11-30 | public MTP head H4 on Hugging Face; production-build start-up about 170 s → 34 s (not in the public fork yet); new speed and accuracy runs; rejected layer skip | [2026-11-30](docs/updates/2026-11-30.md) |
+| 2026-11-30 | public MTP head H4 on Hugging Face; production-build start-up about 170 s → 34–37 s (not in the public fork yet); new speed and accuracy runs; rejected layer skip | [2026-11-30](docs/updates/2026-11-30.md) |
 | 2026-11-12 | experimental QSA relative prefill setting in the fork, off by default | [2026-11-12](docs/updates/2026-11-12.md) |
 | <a id="2026-11-08-bundle-2-preparation"></a>2026-11-08 | bundle 2 preparation: H35a and H38 launcher defaults, H40 FlashInfer patch | [2026-11-08](docs/updates/2026-11-08.md) |
 | <a id="2026-10-27-update"></a>2026-10-27 | fork release: up to 4 concurrent requests, normal and hyperpro editions, optional expert tier | [2026-10-27](docs/updates/2026-10-27.md) |
