@@ -14,9 +14,9 @@ AI の言語モデル **Qwen3.8-Flash-Next**(NVFP4 という 4 ビット形式�
 
 | 何 | 場所 | 状態 |
 |---|---|---|
-| **動かせるコード** | フォークの `flash-next-fast` ブランチ、最新のコミット [`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7)(2026-12-01) | 2026-10-27 のリリースに、下の変更を足したもの。手元の本番の版の起動と生成の変更も入りました。2026-10-27 のあと、新しい全体のリリースはありません。 |
+| **動かせるコード** | フォークの `flash-next-fast` ブランチ、最新のコミット [`7fc255d`](https://github.com/aiueo52/sglang-rtxpro6000/commit/7fc255d6592021900e0b0f6aec18b5ee54cc70f8)(2026-12-01) | 2026-10-27 のリリースに、下の変更を足したもの。手元の本番の版の起動と生成の変更も入りました。2026-10-27 のあと、新しい全体のリリースはありません。 |
 | **公開の MTP ヘッド H4**(新しい) | Hugging Face の [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) | 公開のデータだけで学習した、差し替えて使える先読み役。チェックポイントの元のヘッドより、1 件で約 1.13 倍。公開のフォークで使えます。 |
-| **速い起動と生成** | 手元の本番の版で測定。**2026-11-30 から公開のフォークに入っています**(`0a75869`) | 冷えた起動は約 34〜37 秒(前は約 170 秒)。BetterBench の c=1 の生成は 399 tok/s。この機械に結びついたいくつかの設定はフォークに入れていません。2026-12-01 に測ったフォークそのものは、c=1 の生成が 392〜395 tok/s で手元の版の 2 % 以内、冷えた起動は 34.5 秒です([詳しく](docs/ja/updates/2026-11-30.md#フォークそのものの測り2026-12-01))。 |
+| **速い起動と生成** | 手元の本番の版で測定。**2026-11-30 から公開のフォークに入っています**(`0a75869`) | 冷えた起動は約 34〜37 秒(前は約 170 秒)。BetterBench の c=1 の生成は 399 tok/s。この機械に結びついたいくつかの設定はフォークに入れていません。2026-12-01 に測ったフォークそのものは、c=1 の生成が 392〜395 tok/s で手元の版の 2 % 以内、冷えた起動は 34.5 秒、`7fc255d` からは 31.5 秒です([詳しく](docs/ja/updates/2026-11-30.md#フォークそのものの測り2026-12-01))。 |
 
 2026-10-27 のリリースのあとに公開のフォークに入った変更:
 
@@ -25,7 +25,7 @@ AI の言語モデル **Qwen3.8-Flash-Next**(NVFP4 という 4 ビット形式�
 - 2026-11-12: `SGLANG_QSA_RELATIVE_PREFILL`。とても長い入力向けの実験中の設定で、既定は切。
 - 2026-11-27: `h4-trims/`。H4 の先読みの繰り返しを軽くする 5 つの任意の patch で、既定は切。
 - 2026-11-30: 手元の本番の版の起動と生成の変更(5 つのコミット、[`0a75869`](https://github.com/aiueo52/sglang-rtxpro6000/commit/0a758694db631d9a303d014682eb66f3631e82e2))。起動を速くするスイッチと `h4-trims/` の削り 1〜4 は既定で入。出力が少し変わる既定が 2 つあります([詳しく](docs/ja/updates/2026-11-30.md#公開のフォークに入ったもの))。
-- 2026-12-01: hyperpro でも束 2 の先読み側の 2 つの既定値が入ります。手元の版では 2026-11-09 から入っています([`9d2c24f`](https://github.com/aiueo52/sglang-rtxpro6000/commit/9d2c24fd20ca503d9fe82789fd0d54418329563e))。`wa` の起動で、記録用の 2 つの旗を足すのをやめました([`b0d4b85`](https://github.com/aiueo52/sglang-rtxpro6000/commit/b0d4b858acc140da95fc9ae1eb840a9f168e8550))。Python がバイトコードを保存するようになり、フォークの冷えた起動が約 4 秒縮みました([`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7))。
+- 2026-12-01: hyperpro でも束 2 の先読み側の 2 つの既定値が入ります。手元の版では 2026-11-09 から入っています([`9d2c24f`](https://github.com/aiueo52/sglang-rtxpro6000/commit/9d2c24fd20ca503d9fe82789fd0d54418329563e))。`wa` の起動で、記録用の 2 つの旗を足すのをやめました([`b0d4b85`](https://github.com/aiueo52/sglang-rtxpro6000/commit/b0d4b858acc140da95fc9ae1eb840a9f168e8550))。Python がバイトコードを保存するようになり、フォークの冷えた起動が約 4 秒縮みました([`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7))。起動時の準備で GDN の prefill カーネルの checkpoint 付きの型も作り、翻訳済みの GDN カーネルをディスクに残すようにしました。起動後の最初の問いで翻訳のため約 1 秒(カーネルのキャッシュが新しいときは 2.5 秒)待つことがなくなり、冷えた起動も約 2 秒縮みました([`9408911`](https://github.com/aiueo52/sglang-rtxpro6000/commit/94089118b51a5688ae5ffa74777d37bf72852a5a)、[`7fc255d`](https://github.com/aiueo52/sglang-rtxpro6000/commit/7fc255d6592021900e0b0f6aec18b5ee54cc70f8))。
 
 > **土台は [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000) です。**
 > そのフォークにある Flash-Next のモデル実装(QSA、ハイパーコネクション、PLE、MTP、メモリプール)は、
@@ -69,7 +69,7 @@ BetterBench 0.6.0、公開の部品(フォークの公開トークンマップ�
   同じコミットの元のヘッドより +13.7 %、8 種類すべてで速くなりました
   ([詳しく](docs/ja/updates/2026-11-30.md#フォークそのものの測り2026-12-01))。
 - **起動**、手元の本番の版: 冷えた起動(重みをページキャッシュから追い出し、カーネルのキャッシュは作成済み)が
-  約 170 秒から約 34〜37 秒になりました。公開のフォーク(`3affa62`)は、画面を消して 34.5 秒でした。入れたばかりの状態からの最初の起動は、
+  約 170 秒から約 34〜37 秒になりました。公開のフォークは、画面を消して `3affa62` で 34.5 秒、`7fc255d` で 31.5 秒でした。入れたばかりの状態からの最初の起動は、
   カーネルの翻訳を含めて 25.3 分でした([詳しく](docs/ja/updates/2026-11-30.md#起動の時間))。
 - **精度**、手元の本番の版: GSM8K 200 問、思考なし、厳しい採点で、normal 108/200(2026-10-27 のリリースは 106)、
   hyperpro 114/200(115)。公開のフォーク: normal は元のヘッドで 108・106・105、H4 で 104・106・106
@@ -144,7 +144,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 
 サーバーは `PORT`(既定 `8001`)で、モデル名 `flash-next` の OpenAI 互換 API を `/v1` 以下で提供します。
 全部の手順と設定: [必要なものと起動方法](docs/ja/updates/2026-10-27.md#必要なものと起動方法)と
-[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/3affa62c6778b15a1d8f457e21bae32aaaf78aa7/README.md)。
+[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md)。
 
 任意: 公開の H4 ヘッドを使うには、H4 を入れたモデルのフォルダを作り、`TARGET_MODEL` をそこに向けます。ほかは変わりません。
 手順: [フォークで使う](docs/ja/updates/2026-11-30.md#フォークで使う)。
@@ -220,7 +220,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyper pro は FLASH_NE
 
 | したい事 | 読むページ |
 |---|---|
-| 公開のフォークを動かす | [動かし方](#動かし方)、[必要なものと起動方法](docs/ja/updates/2026-10-27.md#必要なものと起動方法)、[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/3affa62c6778b15a1d8f457e21bae32aaaf78aa7/README.md) |
+| 公開のフォークを動かす | [動かし方](#動かし方)、[必要なものと起動方法](docs/ja/updates/2026-10-27.md#必要なものと起動方法)、[フォークの README](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md) |
 | 最新の結果を見る | [2026-11-30](docs/ja/updates/2026-11-30.md)。ジャンル別の表: [公開のフォーク、2026-12-01](#ジャンル別の表公開のフォーク2026-12-01) |
 | 過去の 2026-10-02 の構成を作り直す | [`docs/reproduce.md`](docs/reproduce.md)(英語) |
 | それぞれの工夫が何をするか知る | [`docs/optimizations.md`](docs/optimizations.md)(英語)、[`docs/ja/how-it-works.md`](docs/ja/how-it-works.md) |

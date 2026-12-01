@@ -14,9 +14,9 @@ stripped result files and the engineering notes. The code you run is in the fork
 
 | what | where | state |
 |---|---|---|
-| **Code you can run** | the fork's `flash-next-fast` branch, latest commit [`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7) (2026-12-01) | the 2026-10-27 release plus the changes listed below, now including the start-up and decode changes of our production build. There has been no new full release since 2026-10-27. |
+| **Code you can run** | the fork's `flash-next-fast` branch, latest commit [`7fc255d`](https://github.com/aiueo52/sglang-rtxpro6000/commit/7fc255d6592021900e0b0f6aec18b5ee54cc70f8) (2026-12-01) | the 2026-10-27 release plus the changes listed below, now including the start-up and decode changes of our production build. There has been no new full release since 2026-10-27. |
 | **Public MTP head H4** (new) | [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) on Hugging Face | a drop-in draft head trained on public data only: about ×1.13 at one request over the checkpoint's own head. Works with the public fork. |
-| **Faster start-up and decode** | measured on our production build; **in the public fork since 2026-11-30** (`0a75869`) | Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. A few settings tied to our machine are not in the fork. The fork itself, measured on 2026-12-01: c=1 decode 392–395 tok/s, within 2 % of our build, and a cold start of 34.5 s ([details](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01)). |
+| **Faster start-up and decode** | measured on our production build; **in the public fork since 2026-11-30** (`0a75869`) | Cold start about 34–37 s (was about 170 s); c=1 decode 399 tok/s in BetterBench. A few settings tied to our machine are not in the fork. The fork itself, measured on 2026-12-01: c=1 decode 392–395 tok/s, within 2 % of our build, and a cold start of 34.5 s, 31.5 s since `7fc255d` ([details](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01)). |
 
 Changes in the public fork since the 2026-10-27 release:
 
@@ -25,7 +25,7 @@ Changes in the public fork since the 2026-10-27 release:
 - 2026-11-12: `SGLANG_QSA_RELATIVE_PREFILL`, an experimental setting for very long prompts; off by default.
 - 2026-11-27: `h4-trims/`, five opt-in patches for the H4 draft loop; off by default.
 - 2026-11-30: the start-up and decode changes of our production build (five commits, [`0a75869`](https://github.com/aiueo52/sglang-rtxpro6000/commit/0a758694db631d9a303d014682eb66f3631e82e2)). The start-up switches and trims 1–4 of `h4-trims/` are on by default; two new defaults change the output slightly ([details](docs/updates/2026-11-30.md#in-the-public-fork)).
-- 2026-12-01: hyperpro also gets bundle 2's two draft-side defaults, as in our build since 2026-11-09 ([`9d2c24f`](https://github.com/aiueo52/sglang-rtxpro6000/commit/9d2c24fd20ca503d9fe82789fd0d54418329563e)); the `wa` launch no longer adds two logging flags ([`b0d4b85`](https://github.com/aiueo52/sglang-rtxpro6000/commit/b0d4b858acc140da95fc9ae1eb840a9f168e8550)); Python now caches bytecode, which took about 4 s off the fork's cold start ([`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7)).
+- 2026-12-01: hyperpro also gets bundle 2's two draft-side defaults, as in our build since 2026-11-09 ([`9d2c24f`](https://github.com/aiueo52/sglang-rtxpro6000/commit/9d2c24fd20ca503d9fe82789fd0d54418329563e)); the `wa` launch no longer adds two logging flags ([`b0d4b85`](https://github.com/aiueo52/sglang-rtxpro6000/commit/b0d4b858acc140da95fc9ae1eb840a9f168e8550)); Python now caches bytecode, which took about 4 s off the fork's cold start ([`3affa62`](https://github.com/aiueo52/sglang-rtxpro6000/commit/3affa62c6778b15a1d8f457e21bae32aaaf78aa7)); the start-up warm-up now also builds the GDN prefill kernel's checkpoint variant and keeps the compiled GDN kernels on disk, so the first prompt after a start no longer waits about 1 s (2.5 s with a new kernel cache) for a compile, and a cold start takes about 2 s less ([`9408911`](https://github.com/aiueo52/sglang-rtxpro6000/commit/94089118b51a5688ae5ffa74777d37bf72852a5a), [`7fc255d`](https://github.com/aiueo52/sglang-rtxpro6000/commit/7fc255d6592021900e0b0f6aec18b5ee54cc70f8)).
 
 > **Built on [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000).**
 > The Flash-Next model code in that fork (QSA, hyper-connections, PLE, native MTP, the memory pool)
@@ -73,7 +73,7 @@ cache of the production run. 32k prefill: −4 % (normal; tactic rows are off in
   +13.7 % over the stock head on the same commit, and faster in all 8 categories
   ([details](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01)).
 - **Start-up**, production build: a cold start (weights evicted from the page cache, kernel caches already built)
-  went from about 170 s to about 34–37 s. The public fork (`3affa62`) measured 34.5 s with the screen off; on a fresh install the very first start, which
+  went from about 170 s to about 34–37 s. The public fork measured 34.5 s at `3affa62` and 31.5 s at `7fc255d`, with the screen off; on a fresh install the very first start, which
   compiles the kernels, took 25.3 min ([details](docs/updates/2026-11-30.md#start-up-time)).
 - **Accuracy**, production build: GSM8K, 200 problems, thinking off, strict scoring: normal 108/200
   (2026-10-27 release: 106), hyperpro 114/200 (115). Public fork: normal 108, 106 and 105 with the stock head and
@@ -150,7 +150,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # FLASH_NEXT_EDITION=hyp
 
 The server serves the OpenAI-compatible API under `/v1` on `PORT` (default `8001`) with the model
 name `flash-next`. All steps and settings: [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run)
-and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/3affa62c6778b15a1d8f457e21bae32aaaf78aa7/README.md).
+and the [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md).
 
 Optional: to use the public H4 head, make a model folder with it and point `TARGET_MODEL` there; nothing
 else changes. Steps: [Using it with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork).
@@ -228,7 +228,7 @@ Full list (historical September and 2026-10-02 configurations): [`docs/limitatio
 
 | I want to | read |
 |---|---|
-| run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/3affa62c6778b15a1d8f457e21bae32aaaf78aa7/README.md) |
+| run the public fork | [Quick start](#quick-start), [Requirements and how to run](docs/updates/2026-10-27.md#requirements-and-how-to-run), [fork README](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md) |
 | see the latest results | [2026-11-30](docs/updates/2026-11-30.md); per-genre table: [public fork, 2026-12-01](#per-genre-table-public-fork-2026-12-01) |
 | rebuild the historical 2026-10-02 stack | [`docs/reproduce.md`](docs/reproduce.md) |
 | know what each optimisation does | [`docs/optimizations.md`](docs/optimizations.md), [`docs/how-it-works.md`](docs/how-it-works.md) |
