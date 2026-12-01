@@ -69,6 +69,9 @@ cache of the production run. 32k prefill: −4 % (normal; tactic rows are off in
 - **Public MTP head H4** against the checkpoint's own head: ×1.13 at one request (greedy: 415 vs 366 tok/s),
   ×1.03–1.07 at 4 or 8 requests. Against our private head: within about −4 % to +3 %. These were separate runs
   (normal edition, four domains, fixed output length), so do not compare them with the table above.
+  In BetterBench on the public fork with H4, so that every part is public (normal, 2026-12-01): c=1 decode 445.6 tok/s,
+  +13.7 % over the stock head on the same commit, and faster in all 8 categories
+  ([details](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01)).
 - **Start-up**, production build: a cold start (weights evicted from the page cache, kernel caches already built)
   went from about 170 s to about 34–37 s. The public fork (`3affa62`) measured 34.5 s with the screen off; on a fresh install the very first start, which
   compiles the kernels, took 25.3 min ([details](docs/updates/2026-11-30.md#start-up-time)).
