@@ -84,24 +84,24 @@ cache of the production run. 32k prefill: −4 % (normal; tactic rows are off in
 ### Per-genre table (public fork, 2026-12-01)
 
 Measured on the public fork on 2026-12-01 with its public token maps, the same way as the 2026-10-27 table:
-one request at a time, greedy, thinking on, screen off. Each row is the mean of two server starts, except hyperpro
-with H4 (one start).
+one request at a time, greedy, thinking on, screen off. Normal rows are the mean of three server starts, hyperpro
+stock of two, hyperpro with H4 of one.
 "Stock" is the MTP head in the checkpoint; H4 is our [public MTP head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4).
 Cells: mean client-side decode tok/s (min–max) over 8 held-out prompts per genre.
 
 | edition, MTP head | code edit | English prose | Japanese prose | agent |
 |---|---|---|---|---|
-| `normal`, H4 | 764 (668–829) | 332 (304–423) | 357 (304–496) | 465 (426–492) |
-| `normal`, stock | 654 (580–770) | 297 (285–356) | 328 (281–535) | 396 (355–417) |
+| `normal`, H4 | 778 (668–877) | 330 (304–423) | 354 (304–496) | 463 (426–492) |
+| `normal`, stock | 655 (580–770) | 297 (284–356) | 323 (281–535) | 398 (355–423) |
 | `hyperpro`, H4 (one start) | 927 (725–1140) | 313 (300–327) | 373 (321–450) | 448 (408–479) |
 | `hyperpro`, stock | 817 (673–1052) | 291 (275–325) | 355 (306–465) | 437 (363–1038) ‡ |
 | `normal`, stock, 2026-10-27 release | 611 (529–680) | 279 (272–285) | 288 (265–371) | 382 (357–410) |
 | `hyperpro`, stock, 2026-10-27 release | 657 (575–731) | 270 (259–294) | 288 (257–339) | 367 (350–389) |
 
-- With H4 and only public components, normal reaches the speed our private head and private maps had on
-  2026-10-27 (code editing 764 vs 764 tok/s; those private files are not shipped) and is faster in the other genres.
+- With H4 and only public components, normal is at or above the speed our private head and private maps had on
+  2026-10-27 in all four genres (code editing 778 vs 764 tok/s; those private files are not shipped).
   Hyperpro with H4 is faster than its 2026-10-27 private-head run in all four genres (code editing 927 vs 768 tok/s).
-- Between two starts, code editing and agent turns moved by 4 % or less, prose by up to 12 %.
+- Between starts, code editing moved by up to 6 %, agent turns by up to 2 % (apart from ‡), prose by up to 14 %.
   ‡ One agent prompt in the second hyperpro stock start thought for all 8,192 tokens without answering, at 1,038 tok/s;
   without it the cell is 397.
 - Acceptance, commits and notes: [the fork itself (2026-12-01)](docs/updates/2026-11-30.md#the-fork-itself-2026-12-01).
