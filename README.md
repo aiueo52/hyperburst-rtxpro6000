@@ -4,7 +4,8 @@
 
 [日本語版 README](README.ja.md) ·
 [Runnable fork (`flash-next-fast`)](https://github.com/aiueo52/sglang-rtxpro6000/tree/flash-next-fast) ·
-[Public MTP head H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4)
+[Public MTP head H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) ·
+[HyperLoop adapters](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)
 
 Engineering notes, patches, benchmarks and launch configs for running **Qwen3.8-Flash-Next (NVFP4)** fast on **one NVIDIA RTX PRO 6000 Blackwell Max-Q (96 GB, 300–325 W)** — built on [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000).
 
@@ -34,6 +35,11 @@ python3 -m pip install flashinfer-python==0.6.17 ninja
 python3 tools/assemble_flashinfer.py
 export TARGET_MODEL=/path/to/Qwen3.8-Flash-Next-NVFP4   # hyperpro: ThinkingCap overlay dir
 CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # or FLASH_NEXT_EDITION=hyperpro
+
+# hyperloop (non-pro standard base + Looped Transformer + packed MXFP4 KV):
+hf download aiueo52/Qwen3.8-Flash-Next-HyperLoop --local-dir ./hyperloop-adapters
+export LOOP_ADAPTER_DIR=./hyperloop-adapters
+CONC=4 FLASH_NEXT_EDITION=hyperloop bash serve-fast.sh wa  # LOOP_PRESET=synth (default, T=2) | rlvr2 (T=3) | s1b2k (T=3)
 ```
 
 Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash-next`). To plug in the faster public [H4 MTP head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4), see [Using H4 with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork).
@@ -51,9 +57,10 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 |---|---|---|
 | **`normal`** | **Strict non-degrading baseline** | FP8 dense/KV + exact lossless speedups only (`PRUNE_TAU=0`, `SGLANG_GDN_QKVZ_NVFP4=0`). Preserves long-context fidelity (250K needle `1.000`). |
 | **`hyper`** / **`hyperpro`** | **Aggressive tok/s push** | Adds approximate optimizations for +25–60% decode throughput with slight output drift: approximate MoE routing (OEA / batch-consensus top-k), plus RHT-256 4-bit dense & hybrid FP8/NVFP4 `lm_head` in the latest build. The **`pro`** suffix applies the [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) weight overlay. |
+| **`hyperloop`** | **Shorter `<think>` + higher coding accuracy (non-pro)** | Standard `RadixArk` base (no ThinkingCap) + OEA + real-packed `RHT-256 + OCP MXFP4` KV (`-29%` KV VRAM at `T=2` vs FP8 `T=1`) + Looped Transformer (`T=2`/`T=3`, [HyperLoop adapters](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)). Cuts coding `<think>` tokens by 58–72%, raises coding pass rate (`71.7% → 96.7–98.3%`), and finishes **1.38–1.89× faster** wall-clock ([notes](docs/updates/2026-12-03-hyperloop.md)). |
 | **`minigun32`** *(experimental)* | **High-concurrency 32-stream** | MoE expert tiering (`EXPERT_TIER_K`) + packed 4-bit MXFP4 KV cache (~1.7M KV tokens on one 96 GB GPU). |
 
-<sub>The current public fork (`37afa37`) ships strict `normal` and `hyperpro` (OEA + ThinkingCap); the latest `hyperpro` 4-bit dense / consensus routing and `minigun32` are staged for upcoming fork updates.</sub>
+<sub>The current public fork (`50da2fc`) ships strict `normal`, `hyperpro` (OEA + ThinkingCap), and `hyperloop` (non-pro Looped + real-packed MXFP4 KV); the latest `hyperpro` 4-bit dense / consensus routing and `minigun32` are staged for upcoming fork updates.</sub>
 
 ## Documentation
 
@@ -61,7 +68,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 |---|---|
 | How the speedups work | [`docs/how-it-works.md`](docs/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md) · [`docs/roofline.md`](docs/roofline.md) |
 | What did not work (rejected ideas) | [`docs/what-did-not-work.md`](docs/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md) |
-| Public-fork benchmarks & update history | [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
+| Public-fork benchmarks & update history | [`docs/updates/2026-12-03-hyperloop.md`](docs/updates/2026-12-03-hyperloop.md) · [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
 | All launcher options & fork README | [Fork `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/flash-next-fast/README.md) · [`docs/updates/2026-10-27.md#requirements-and-how-to-run`](docs/updates/2026-10-27.md#requirements-and-how-to-run) |
 | MTP heads & token maps | [H4 on Hugging Face](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md) |
 | Limitations, reproduction & repo map | [`docs/limitations.md`](docs/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md) · [`docs/repository-layout.md`](docs/repository-layout.md) · [`docs/README.md`](docs/README.md) |
@@ -73,7 +80,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 **Code & token map licenses.** Code in this repository is under **Apache License 2.0** (`LICENSE`), matching SGLang and FlashInfer (see `NOTICE`). Patch hunks touching files derived from `flash-linear-attention` (MIT) and `causal-conv1d` (BSD-3-Clause) keep their original licenses (`licenses/`, `NOTICE`). The two public token maps (`public_49152.pt`, `public_32768.pt`) and their `.sources.json` files are derived from public datasets including Wikipedia and are licensed under **CC BY-SA 4.0** (not Apache-2.0; see `NOTICE` and the fork's `THIRD_PARTY_NOTICES.md`). The MUSA `fused_add_rms_norm_kernel.mu` and Hunyuan3D `rasterizer.*` / `mesh_processor.cpp` files were removed for licensing reasons and are unavailable in the fork.
 
 **Model weights (not included).** Weights have separate terms — read each model card before use:
-- [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/de4b8e4d43b917e7706784d8bb445c9af86a3540) (`de4b8e4`), [bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4/tree/df3922b21fc28a8604cc9b31451495690d155194) (`df3922b`), and [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4/tree/cbae682eb40e1deac2991fd5691ad2a8835d7d15) (`cbae682`): **Qwen Community License 1.0** (not Apache-2.0; includes conditions on some commercial uses).
+- [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/de4b8e4d43b917e7706784d8bb445c9af86a3540) (`de4b8e4`), [bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4/tree/df3922b21fc28a8604cc9b31451495690d155194) (`df3922b`), [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4/tree/cbae682eb40e1deac2991fd5691ad2a8835d7d15) (`cbae682`), and [aiueo52/Qwen3.8-Flash-Next-HyperLoop](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop/tree/30e00b4e1608aa2a80cb332aa312260f9a1537f5) (`30e00b4`): **Qwen Community License 1.0** (not Apache-2.0; includes conditions on some commercial uses).
 - [RadixArk/Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/RadixArk/Qwen3.8-Flash-Next-NVFP4/tree/7b719225242aacd3dbd3f9407468c2ee9a9d2594) (`7b71922`): listed as `other`, referring to the source model's terms.
 
 <sub>Much of the implementation and measurement work was performed with AI coding assistants under the author's direction; all numbers were measured on the author's machine.</sub>
