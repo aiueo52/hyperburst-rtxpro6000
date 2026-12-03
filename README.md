@@ -53,7 +53,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 | **`hyper`** / **`hyperpro`** | **Aggressive tok/s push** | Adds approximate optimizations for +25–60% decode throughput with slight output drift: approximate MoE routing (OEA / batch-consensus top-k), plus RHT-256 4-bit dense & hybrid FP8/NVFP4 `lm_head` in the latest build. The **`pro`** suffix applies the [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) weight overlay. |
 | **`minigun32`** *(experimental)* | **High-concurrency 32-stream** | MoE expert tiering (`EXPERT_TIER_K`) + packed 4-bit MXFP4 KV cache (~1.7M KV tokens on one 96 GB GPU). |
 
-<sub>The current public fork (`7fc255d`) ships `normal` and `hyperpro` (OEA + ThinkingCap); the strict `normal` default fix, latest `hyperpro` 4-bit dense / consensus routing and `minigun32` are staged for upcoming fork updates.</sub>
+<sub>The current public fork (`37afa37`) ships strict `normal` and `hyperpro` (OEA + ThinkingCap); the latest `hyperpro` 4-bit dense / consensus routing and `minigun32` are staged for upcoming fork updates.</sub>
 
 ## Documentation
 
@@ -62,7 +62,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 | How the speedups work | [`docs/how-it-works.md`](docs/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md) · [`docs/roofline.md`](docs/roofline.md) |
 | What did not work (rejected ideas) | [`docs/what-did-not-work.md`](docs/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md) |
 | Public-fork benchmarks & update history | [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
-| All launcher options & fork README | [Fork `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md) · [`docs/updates/2026-10-27.md#requirements-and-how-to-run`](docs/updates/2026-10-27.md#requirements-and-how-to-run) |
+| All launcher options & fork README | [Fork `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/flash-next-fast/README.md) · [`docs/updates/2026-10-27.md#requirements-and-how-to-run`](docs/updates/2026-10-27.md#requirements-and-how-to-run) |
 | MTP heads & token maps | [H4 on Hugging Face](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md) |
 | Limitations, reproduction & repo map | [`docs/limitations.md`](docs/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md) · [`docs/repository-layout.md`](docs/repository-layout.md) · [`docs/README.md`](docs/README.md) |
 

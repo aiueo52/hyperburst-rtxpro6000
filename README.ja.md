@@ -53,7 +53,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyperpro は FLASH_NEX
 | **`hyper`** / **`hyperpro`** | **挑戦的な tok/s 重視** | 出力へのわずかな変化を許容して生成速度を +25〜60% 攻める構成（近似 MoE ルーティング `OEA`／バッチ合意 top-k、最新ビルドでは RHT-256 4-bit 密層＋ハイブリッド `lm_head` も併用）。末尾の **`pro`** は [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) 重みオーバーレイ適用を意味します。 |
 | **`minigun32`** *(実験中)* | **32 並列・大容量 KV** | MoE エキスパート階層化 (`EXPERT_TIER_K`)＋実パック 4-bit MXFP4 KV キャッシュ（96 GB 1 枚で約 170 万トークン KV）。 |
 
-<sub>現行公開フォーク (`7fc255d`) で利用できるのは `normal` と `hyperpro`（OEA + ThinkingCap）です。厳格 `normal` 既定修正・最新 `hyperpro` 最適化・`minigun32` は順次公開フォークへ反映予定です。</sub>
+<sub>現行公開フォーク (`37afa37`) で利用できるのは厳格 `normal` と `hyperpro`（OEA + ThinkingCap）です。最新 `hyperpro` の 4-bit 密層・合意ルーティングと `minigun32` は順次公開フォークへ反映予定です。</sub>
 
 ## ドキュメント
 
@@ -62,7 +62,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyperpro は FLASH_NEX
 | 高速化の仕組み・根拠・限界速度 | [`docs/ja/how-it-works.md`](docs/ja/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md)（英） · [`docs/roofline.md`](docs/roofline.md)（英） |
 | うまくいかなかった実験（不採用一覧） | [`docs/ja/what-did-not-work.md`](docs/ja/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md)（英） |
 | 公開フォークの計測結果・更新履歴 | [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md) · [`docs/ja/updates/2026-10-27.md`](docs/ja/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
-| 全起動オプション・フォーク本体 README | [フォーク `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md)（英） · [`docs/ja/updates/2026-10-27.md#必要なものと起動方法`](docs/ja/updates/2026-10-27.md#必要なものと起動方法) |
+| 全起動オプション・フォーク本体 README | [フォーク `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/flash-next-fast/README.md)（英） · [`docs/ja/updates/2026-10-27.md#必要なものと起動方法`](docs/ja/updates/2026-10-27.md#必要なものと起動方法) |
 | MTP ヘッド・トークンマップ | [Hugging Face の H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md)（英） |
 | 限界と注意・再現手順・構成一覧 | [`docs/ja/limitations.md`](docs/ja/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md)（英） · [`docs/ja/repository-layout.md`](docs/ja/repository-layout.md) · [`docs/README.md`](docs/README.md) |
 
