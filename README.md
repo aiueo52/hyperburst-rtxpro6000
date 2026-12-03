@@ -10,24 +10,18 @@ Engineering notes, patches, benchmarks and launch configs for running **Qwen3.8-
 
 ## Speed
 
-Measured on the **public fork** (`flash-next-fast`, `2026-12-01`) using 100% public components on one RTX PRO 6000 Max-Q (screen off, `wa` adaptive speculation):
+### Latest 4-genre & BetterBench results (`2026-12-03`, local production build)
 
-- **Single-stream (`c=1`) decode**: **445.6 tok/s** on BetterBench 0.6.0 with public MTP head [H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) (**391.8 tok/s** with the stock head; up from 130–210 tok/s baseline).
-- **4 concurrent requests**: **734.2 tok/s** total (TTFT p50 **93 ms**, 262,144-token context each, 32 GB RAM HiCache).
-- **Cold start**: **31.5 s** (`7fc255d`, down from ~170 s; first-ever kernel compile ~25 min).
+Single-stream (`c=1`) decode on one RTX PRO 6000 Max-Q (`CONC=4`, 32 GB RAM HiCache, screen off, `wa` adaptive speculation, private fine-tuned MTP head & token maps; upcoming in the public fork). 4-genre cells are mean client-side tok/s (min–max) over 8 held-out prompts per genre (greedy, thinking on); BetterBench 0.6.0 is the weighted `c=1` decode median across 8 categories:
 
-### Per-genre single-stream decode (`c=1`, greedy, thinking on)
+| Edition | Code edit | English prose | Japanese prose | Agent | BetterBench `c=1` |
+|---|---:|---:|---:|---:|---:|
+| `normal` *(strict)* | **754** (690–859) | **282** (277–290) | **305** (285–361) | **415** (394–432) | **405.0** tok/s |
+| `hyperpro` | **979** (907–1065) | **367** (327–416) | **487** (336–613) | **514** (431–647) | **506.7** tok/s |
 
-Mean client-side decode tok/s (min–max) over 8 held-out prompts per genre; `normal` and `hyperpro` stock are 3-start means, `hyperpro` + H4 is 1 start:
-
-| Edition + MTP head | Code edit | English prose | Japanese prose | Agent |
-|---|---:|---:|---:|---:|
-| `normal` + **H4** (public) | **778** (668–877) | **330** (304–423) | **354** (304–496) | **463** (426–492) |
-| `normal` + stock | 655 (580–770) | 297 (284–356) | 323 (281–535) | 398 (355–423) |
-| `hyperpro` + **H4** (public) | **927** (725–1140) | 313 (300–327) | **373** (321–450) | 448 (408–479) |
-| `hyperpro` + stock | 819 (673–1052) | 291 (275–325) | 360 (291–492) | 422 (363–1038) ‡ |
-
-<sub>‡ One agent prompt in 1 of 3 `hyperpro` stock runs thought for all 8,192 tokens at 1,038 tok/s without answering; excluding it gives 396 tok/s. Full BetterBench tables, GSM8K accuracy, acceptance lengths and measurement conditions: [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md).</sub>
+- **Concurrency, prefill & start-up (`2026-12-03`)**: `hyperpro` reaches **759.4 tok/s** total at 4 concurrent (TTFT p50 **98 ms**, cold start **36.2 s**, GSM8K **197/200**); strict `normal` reaches **666.0 tok/s** at 4 concurrent (TTFT p50 **91 ms**, 32K prefill **14.3k tok/s**, cold start **32.2 s**, 250K needle VT **1.000**).
+- **Current public fork (`7fc255d`, 100% public components + [H4 head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4))**: BetterBench `c=1` **445.6 tok/s** (stock head 391.8 tok/s), 4 concurrent **734.2 tok/s**, cold start **31.5 s** — full public-fork tables in [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md).
+- Baseline before optimization: **130–210 tok/s** (`c=1`).
 
 ## Quick start
 
@@ -46,10 +40,20 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 
 ### Before you use it
 
-- **GPU & editions**: RTX PRO 6000 Blackwell (96 GB; other sm120 GPUs untested). `normal` uses `RadixArk/Qwen3.8-Flash-Next-NVFP4`; `hyperpro` uses a local ThinkingCap overlay with OEA approximate MoE routing (outputs differ slightly).
+- **GPU**: RTX PRO 6000 Blackwell (96 GB; other sm120 GPUs untested).
 - **RAM & VRAM**: ~100 GiB host RAM at default (`FLASH_NEXT_HICACHE_GB=32`, peak 100.5 GiB) and 7 GB VRAM reserved for desktop display (`DISPLAY_RESERVE_GB=7`). Lower RAM/VRAM with `FLASH_NEXT_HICACHE_GB` or `EXPERT_TIER_K` ([guide](docs/updates/2026-10-27.md#requirements-and-how-to-run)).
 - **First start**: compiles FlashInfer/SGLang kernels with `nvcc` (~25 min on 12 CPUs, `MAX_JOBS=2`, peak ~20 GiB RAM); cached on subsequent starts.
 - **Security**: binds to `127.0.0.1` with unauthenticated inference endpoints. **Do not expose to a network without an authenticating proxy** ([details](docs/updates/2026-10-27.md#server-access-and-redaction)).
+
+## Editions
+
+| Name | Design goal | What it enables |
+|---|---|---|
+| **`normal`** | **Strict non-degrading baseline** | FP8 dense/KV + exact lossless speedups only (`PRUNE_TAU=0`, `SGLANG_GDN_QKVZ_NVFP4=0`). Preserves long-context fidelity (250K needle `1.000`). |
+| **`hyper`** / **`hyperpro`** | **Aggressive tok/s push** | Adds approximate optimizations for +25–60% decode throughput with slight output drift: approximate MoE routing (OEA / batch-consensus top-k), plus RHT-256 4-bit dense & hybrid FP8/NVFP4 `lm_head` in the latest build. The **`pro`** suffix applies the [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) weight overlay. |
+| **`minigun32`** *(experimental)* | **High-concurrency 32-stream** | MoE expert tiering (`EXPERT_TIER_K`) + packed 4-bit MXFP4 KV cache (~1.7M KV tokens on one 96 GB GPU). |
+
+<sub>The current public fork (`7fc255d`) ships `normal` and `hyperpro` (OEA + ThinkingCap); the strict `normal` default fix, latest `hyperpro` 4-bit dense / consensus routing and `minigun32` are staged for upcoming fork updates.</sub>
 
 ## Documentation
 
@@ -57,7 +61,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 |---|---|
 | How the speedups work | [`docs/how-it-works.md`](docs/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md) · [`docs/roofline.md`](docs/roofline.md) |
 | What did not work (rejected ideas) | [`docs/what-did-not-work.md`](docs/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md) |
-| Latest benchmarks & update history | [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
+| Public-fork benchmarks & update history | [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
 | All launcher options & fork README | [Fork `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md) · [`docs/updates/2026-10-27.md#requirements-and-how-to-run`](docs/updates/2026-10-27.md#requirements-and-how-to-run) |
 | MTP heads & token maps | [H4 on Hugging Face](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md) |
 | Limitations, reproduction & repo map | [`docs/limitations.md`](docs/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md) · [`docs/repository-layout.md`](docs/repository-layout.md) · [`docs/README.md`](docs/README.md) |

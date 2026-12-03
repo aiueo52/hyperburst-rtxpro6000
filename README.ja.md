@@ -10,24 +10,18 @@
 
 ## 速度
 
-**公開フォーク**（`flash-next-fast`, `2026-12-01`）＋公開部品のみで RTX PRO 6000 Max-Q 1 枚にて実測（画面 OFF、`wa` 適応先読み）：
+### 最新 4 分野 & BetterBench 実測（`2026-12-03`・手元本番ビルド）
 
-- **単発 (`c=1`) 生成**: BetterBench 0.6.0 で **445.6 tok/s**（公開 MTP ヘッド [H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) 使用／元ヘッド **391.8 tok/s**、初期 130–210 tok/s から高速化）。
-- **4 件同時処理**: 合計 **734.2 tok/s**（TTFT p50 **93 ms**、各 262,144 トークン文脈、RAM 32 GB HiCache）。
-- **コールド起動**: **31.5 秒**（`7fc255d`、以前の約 170 秒から短縮。初回のみのカーネルビルドは約 25 分）。
+RTX PRO 6000 Max-Q 1 枚での単発 (`c=1`) 生成速度（`CONC=4`, RAM 32 GB HiCache, 画面 OFF, `wa` 適応先読み, 非公開 MTP ヘッド・対応表を使用／公開フォークへ順次反映予定）。4 分野は各ジャンル 8 問のクライアント側平均 tok/s（最小–最大、greedy・思考 ON）、BetterBench 0.6.0 は 8 カテゴリ加重 `c=1` 生成中央値：
 
-### ジャンル別 `c=1` 生成速度（greedy・思考 ON）
+| エディション | コード編集 | 英語の文章 | 日本語の文章 | エージェント | BetterBench `c=1` |
+|---|---:|---:|---:|---:|---:|
+| `normal` *(厳格)* | **754** (690–859) | **282** (277–290) | **305** (285–361) | **415** (394–432) | **405.0** tok/s |
+| `hyperpro` | **979** (907–1065) | **367** (327–416) | **487** (336–613) | **514** (431–647) | **506.7** tok/s |
 
-各ジャンル 8 問のクライアント側平均 tok/s（最小–最大）。`normal` および `hyperpro` 元は 3 起動平均、`hyperpro` + H4 は 1 起動：
-
-| 版 + MTP ヘッド | コード編集 | 英語の文章 | 日本語の文章 | エージェント |
-|---|---:|---:|---:|---:|
-| `normal` + **H4**（公開） | **778** (668–877) | **330** (304–423) | **354** (304–496) | **463** (426–492) |
-| `normal` + 元 | 655 (580–770) | 297 (284–356) | 323 (281–535) | 398 (355–423) |
-| `hyperpro` + **H4**（公開） | **927** (725–1140) | 313 (300–327) | **373** (321–450) | 448 (408–479) |
-| `hyperpro` + 元 | 819 (673–1052) | 291 (275–325) | 360 (291–492) | 422 (363–1038) ‡ |
-
-<sub>‡ `hyperpro` 元の 3 回のうち 1 回で、エージェントの 1 問が 8,192 トークンすべてを思考に使い 1,038 tok/s で回答未完（除くと 396 tok/s）。BetterBench 全表・GSM8K 精度・当たり数・測定条件の詳細: [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md)。</sub>
+- **4 並列・Prefill・起動（`2026-12-03`）**: `hyperpro` は 4 件同時合計 **759.4 tok/s**（TTFT p50 **98 ms**、コールド起動 **36.2 秒**、GSM8K **197/200**）。厳格 `normal` は 4 件同時合計 **666.0 tok/s**（TTFT p50 **91 ms**、32K Prefill **14.3k tok/s**、コールド起動 **32.2 秒**、250K ニードル VT **1.000**）。
+- **現行公開フォーク（`7fc255d`・公開部品のみ＋[公開 H4 ヘッド](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4)）**: BetterBench `c=1` **445.6 tok/s**（元ヘッド 391.8 tok/s）、4 並列 **734.2 tok/s**、コールド起動 **31.5 秒** — 公開フォーク側の全計測表は [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md)。
+- 最適化前の初期値: **130–210 tok/s**（`c=1`）。
 
 ## 動かし方
 
@@ -46,10 +40,20 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyperpro は FLASH_NEX
 
 ### 使う前に
 
-- **GPU と版**: RTX PRO 6000 Blackwell (96 GB。他 sm120 GPU は未検証)。`normal` は `RadixArk/Qwen3.8-Flash-Next-NVFP4`、`hyperpro` は ThinkingCap オーバーレイ＋近似 MoE (`OEA`) で出力が少し変わります。
+- **GPU**: RTX PRO 6000 Blackwell (96 GB。他 sm120 GPU は未検証)。
 - **RAM / VRAM**: 既定ではメインメモリ約 100 GiB（`FLASH_NEXT_HICACHE_GB=32`、実測最大 100.5 GiB）、画面表示用に VRAM 7 GB 確保（`DISPLAY_RESERVE_GB=7`）。`FLASH_NEXT_HICACHE_GB` や `EXPERT_TIER_K` で削減可能（[詳細](docs/ja/updates/2026-10-27.md#必要なものと起動方法)）。
 - **初回起動**: `nvcc` によるカーネルビルドが走ります（12 CPU / `MAX_JOBS=2` で約 25 分、ピーク RAM 約 20 GiB）。2 回目以降はキャッシュ再利用。
 - **セキュリティ**: `127.0.0.1` バインド・推論エンドポイント無認証です。**認証プロキシなしでネットワーク公開しないでください**（[詳細](docs/ja/updates/2026-10-27.md#サーバーへのアクセスと秘密の伏せ字)）。
+
+## エディション（名前の意味）
+
+| 名前 | 位置づけ | 主な内容 |
+|---|---|---|
+| **`normal`** | **厳格な無劣化基準** | 密層/KV の FP8 化と出力を変えない最適化のみ（`PRUNE_TAU=0`, `SGLANG_GDN_QKVZ_NVFP4=0`）。長文精度（250K ニードル `1.000`）を維持。 |
+| **`hyper`** / **`hyperpro`** | **挑戦的な tok/s 重視** | 出力へのわずかな変化を許容して生成速度を +25〜60% 攻める構成（近似 MoE ルーティング `OEA`／バッチ合意 top-k、最新ビルドでは RHT-256 4-bit 密層＋ハイブリッド `lm_head` も併用）。末尾の **`pro`** は [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) 重みオーバーレイ適用を意味します。 |
+| **`minigun32`** *(実験中)* | **32 並列・大容量 KV** | MoE エキスパート階層化 (`EXPERT_TIER_K`)＋実パック 4-bit MXFP4 KV キャッシュ（96 GB 1 枚で約 170 万トークン KV）。 |
+
+<sub>現行公開フォーク (`7fc255d`) で利用できるのは `normal` と `hyperpro`（OEA + ThinkingCap）です。厳格 `normal` 既定修正・最新 `hyperpro` 最適化・`minigun32` は順次公開フォークへ反映予定です。</sub>
 
 ## ドキュメント
 
@@ -57,7 +61,7 @@ CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # hyperpro は FLASH_NEX
 |---|---|
 | 高速化の仕組み・根拠・限界速度 | [`docs/ja/how-it-works.md`](docs/ja/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md)（英） · [`docs/roofline.md`](docs/roofline.md)（英） |
 | うまくいかなかった実験（不採用一覧） | [`docs/ja/what-did-not-work.md`](docs/ja/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md)（英） |
-| 最新の計測結果・更新履歴 | [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md) · [`docs/ja/updates/2026-10-27.md`](docs/ja/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
+| 公開フォークの計測結果・更新履歴 | [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md) · [`docs/ja/updates/2026-10-27.md`](docs/ja/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
 | 全起動オプション・フォーク本体 README | [フォーク `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/7fc255d6592021900e0b0f6aec18b5ee54cc70f8/README.md)（英） · [`docs/ja/updates/2026-10-27.md#必要なものと起動方法`](docs/ja/updates/2026-10-27.md#必要なものと起動方法) |
 | MTP ヘッド・トークンマップ | [Hugging Face の H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md)（英） |
 | 限界と注意・再現手順・構成一覧 | [`docs/ja/limitations.md`](docs/ja/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md)（英） · [`docs/ja/repository-layout.md`](docs/ja/repository-layout.md) · [`docs/README.md`](docs/README.md) |
