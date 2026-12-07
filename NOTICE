@@ -98,7 +98,9 @@ Code under other licenses (patch hunks and context lines derived from these proj
     python/sglang/kernels/ops/attention/fla/layernorm_gated.py
       ("Adapt from ... fla/modules/layernorm_gated.py; Copyright (c) 2024, Tri Dao. Based on the
       Triton LayerNorm tutorial"): patches/sglang/series/0071-*.patch and its revert 0072-*.patch
-      (net change zero; not in perf-v1-core.diff)
+      (net change zero in the 2026-10-27 patch series; later modified in the flash-next-fast fork
+      v4/v5 release commit 29c4bb9f90dfea5f98ee48cbf939dfe6e8edfa1e while retaining the original
+      Tri Dao / FLA / Triton MIT notices — see the fork's THIRD_PARTY_NOTICES.md and MODIFICATIONS.md)
   The Triton LayerNorm tutorial it is based on is MIT-licensed, Copyright 2018-2020 Philippe
   Tillet, Copyright 2020-2022 OpenAI. Full text: licenses/LICENSE.triton
 
@@ -185,3 +187,14 @@ Other references (not redistributed here)
   Jason Titus). The HyperLoop adapter weights at
   https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop are derivatives of
   Qwen/Qwen3.8-Flash-Next under the Qwen Community License 1.0 (not redistributed here).
+- Algorithmic references implemented cleanly from scratch (Apache-2.0, Copyright 2026 aiueo52 and
+  contributors) in the flash-next-fast fork v4/v5 release (commit
+  29c4bb9f90dfea5f98ee48cbf939dfe6e8edfa1e):
+  - ThinkGuard-CUSUM (arXiv:2606.02020), NoWait reflection suppression (arXiv:2506.08343),
+    DRY-Spec suffix-extension loop breaking (arXiv:2608.22761), and ASC-Think activation steering
+    (arXiv:2507.04742).
+  - CPU 4-bit symmetric Gaussian Lloyd-Max N-gram PLE PTQ (arXiv:2610.31646, Chung & Du 2026).
+  - Hybrid 3-bit E2M1-ODD MoE with Sinkhorn-Knopp column scaling (SINQ) and Super-Experts NVFP4
+    preservation, plus Blackwell PTX / resident grid-barrier decode kernels.
+  - Prompt Lookup Decoding (Hybrid PLD) and parallel Schur-complement block-doubling WY GDN
+    verification/recovery kernels.

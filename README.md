@@ -11,20 +11,26 @@ Engineering notes, patches, benchmarks and launch configs for running **Qwen3.8-
 
 ## Speed
 
-### Latest 4-genre & BetterBench results (`2026-12-04`, fork [`6398fe0`](https://github.com/aiueo52/sglang-rtxpro6000/commit/6398fe0a0))
+### Latest v5 & `hyperloop` v5 results (`2026-12-07`, fork [`29c4bb9f9`](https://github.com/aiueo52/sglang-rtxpro6000/commit/29c4bb9f90dfea5f98ee48cbf939dfe6e8edfa1e))
 
-Single-stream (`c=1`) decode on one RTX PRO 6000 Max-Q (`CONC=4`, 32 GB RAM HiCache, screen off, `wa` adaptive speculation, measured with the author's fine-tuned MTP head & token maps; all engine optimizations are live in fork `6398fe0`). 4-genre cells are mean client-side tok/s (min–max) over 8 held-out prompts per genre (greedy, thinking on); BetterBench 0.6.0 is the weighted `c=1` decode median across 8 categories:
+Single-stream (`c=1`) and concurrent decode on one RTX PRO 6000 Max-Q (`CONC=4`/`CONC=8`, 32 GB RAM HiCache, screen off, `wa` adaptive speculation, measured with the author's fine-tuned MTP head & token maps; all v4 + v5 + `hyperloop` v5 engine optimizations are live in fork `29c4bb9f9`). **Thinking-OFF copy/edit (`Hybrid PLD W=32`) and Thinking-ON `fnbench` are measured and reported separately** (greedy):
 
-| Edition | Code edit | English prose | Japanese prose | Agent | BetterBench `c=1` |
-|---|---:|---:|---:|---:|---:|
-| `normal` *(strict)* | **742** (690–783) | **289** (281–299) | **317** (285–397) | **445** (415–465) | **425.2** tok/s |
-| `hyperpro` | **1,065** (1030–1094) | **434** (389–511) | **507** (419–555) | **561** (509–616) | **574.6** tok/s |
-| `hyperloop` *(non-pro, `T=2`)* | **484** (453–507) | **264** (225–303) | **346** (174–507) | **322** (305–365) | — |
+| Edition | Copy/Edit **Thinking OFF** (`verbatim` / `ce04_nothink`) | `fnbench` **Thinking ON**: `code-edit` | `agent-loop` | `prose-en` | `prose-ja` | BetterBench `c=4` / `c=8` |
+|---|---:|---:|---:|---:|---:|---:|
+| `normal` *(strict)* | **1,547** / **1,475** tok/s | **787** tok/s | **480** tok/s | **310** tok/s | **325** tok/s | **724** / **715** tok/s |
+| `hyperpro` | **2,315** / **2,177** tok/s | **1,161** tok/s | **689** tok/s | **427** tok/s | **584** tok/s | **1,115** / **1,426** tok/s *(`CONC=8`)* |
+| `hyperloop` *(non-pro, `T=2`)* | **1,705** tok/s | **991** tok/s *(+`ThinkGuard`: **1,291**)* | **513** *(+`TG`: **561**)* | **443** *(+`TG`: **472**)* | **669*** *(see audit)* | — |
 
-- **Concurrency, prefill, start-up & quality (`2026-12-04`, [`docs/updates/2026-12-04-v3-full10.md`](docs/updates/2026-12-04-v3-full10.md))**:
-  - `hyperpro` reaches **1,065 tok/s** mean on `code-edit` (every held-out prompt >1,000 tok/s, median **1,067 tok/s**), **909.7 tok/s** at 4 concurrent (`c=8` **903.3 tok/s**), TTFT p50 **93 ms**, 32K/64K prefill **14.8k / 14.7k tok/s**, start-up **22.4 s** (first request `0.135 s`), GSM8K **195/200**, 2×48K needle VT **1.000**.
-  - Strict `normal` reaches **665.3 tok/s** at 4 concurrent, 32K/64K prefill **14.6k / 14.5k tok/s**, start-up **22.2 s** (`0.153 s` first request), GSM8K **197/200**, 2×48K & 1×250K needle VT **1.000**.
-  - `hyperloop` (`SYNTH T=2`) gains **+6.8–9.2%** step speed across all 4 genres and **−12.3%** `code-edit` TTFT on top of its −72% `<think>` reduction; experimental `minigun32` boots in **30.8 s**.
+<sub>\* `hyperloop` `prose-ja` tok/s includes acceptance inflation during 6K greedy repetition and is not healthy prose throughput; see the honest 6K `prose-ja` audit below and in [`docs/updates/2026-12-07-v5-hyperloop.md`](docs/updates/2026-12-07-v5-hyperloop.md).</sub>
+
+- **Default-ON v4 (7 tracks) + v5 SM120 engine (`2026-12-07`, [`docs/updates/2026-12-07-v5-hyperloop.md`](docs/updates/2026-12-07-v5-hyperloop.md))**:
+  - **Boot time (warm vs cold explicitly separated):** Warm page-cache boot (OS RAM page cache → PCIe Gen5×16 `22.4 GiB/s`, auto-guarded at `MemTotal >= 180 GiB` / cgroup `>= 180 GiB`) finishes in **`14.5–15.9 s`** (`hyperpro` `14.57–14.95 s`, `normal` `14.51–15.86 s`, first request `0.077–0.132 s`). Cold / pure `O_DIRECT` boot (or `<180 GiB` cgroup fallback) finishes in **`18.8 s`** (`18.83 s`, first request `0.123 s`). `minigun32` boots in **24.3 s** warm.
+  - **Concurrency, prefill & strict `normal` parity:** `hyperpro` (`CONC=8`) reaches **1,425.6 tok/s** on BetterBench `c=8` (`step_probe bs=8` peak **1,711.3 tok/s**), TTFT p50 **66–68 ms**, 32K/64K prefill **17.6k / 17.1k tok/s**, GSM8K **194/200**, 2×48K VT **1.000** (`CONC=4`; `0.900` at `CONC=8`). Strict **`normal`** keeps all approximate v4/v5 decode kernels isolated OFF (`sub5ms=0`, `MoE v3=0`, `PolicyError=0`) and preserves **GSM8K 197/200**, **2×48K VT 1.000**, and **1×250K VT 1.000** (`32K/64K` prefill **15.6k / 15.3k tok/s**, TTFT p50 **63–64 ms**). `minigun32` (`K=368`) reaches **1,933 tok/s** `code c=32` (`GSM8K 195/200`).
+  - **Opt-in v5 features (default OFF):**
+    - `SGLANG_THINK_GUARD=1` (`ThinkGuard-CUSUM` + `DRY-Spec`, default `dry_scope=think_only`, `0.27 µs/step` fast-skip outside `<think>`): lifts `coding_think 60` (`c=4`) to **56/60 (+11.7 pp, `truncs 9→0`)** on `normal` and **59/60 (98.3%, `truncs 15→0`, 1.22× wall)** on `hyperpro` (`+ASC-Think`: **1.34×** wall, `<think> −33.3%`), with `0` GSM8K interventions.
+    - `SGLANG_PLE_Q4=1` (CPU 4-bit Gaussian Lloyd-Max N-gram PLE PTQ): compresses the `51.20 GB` PLE table to **`26.24 GB` (−48.75% PLE RAM, `0` extra VRAM)** (`super` GSM8K **196/200**, 2×48K VT **1.000**).
+    - `SGLANG_SM120_SUB4BIT_MOE=1` (experimental `minigun32` decode opt-in): hybrid 3-bit `E2M1-ODD` + NVFP4 Super-Experts (`−15.11 GiB` MoE VRAM) gives **512/512 resident** `minigun32` (`0` PCIe misses, `c=32` **2,128 tok/s**, 2×48K VT **1.000**; decode-only trade-off: `GSM8K 194/200`, `M>64` prefill `~3.6K tok/s`).
+  - **Honest `hyperloop` v5 6K `prose-ja` audit:** Even the **unmodified `T=1` base control** collapses on **7/8** greedy 6K `prose-ja` prompts (`、、` comma runaway). Opt-in `DRY-Spec` (`dry_scope=all, allow=8`) eradicates 512-token-window repetition (**`8/8 → 0/8`** on `hyperloop`, `6/8` natural `finish=stop`, `prose-en` `1/4 → 3/4 HEALTHY`), while strict `zlib_tail >= 0.25` on 6K `prose-ja` remains **2/8** (with non-greedy sampling) due to 730–910-char long-period loops beyond the 512-token window.
 - **Public-assets baseline (`7fc255d`, 100% public components + [H4 head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4))**: BetterBench `c=1` **445.6 tok/s** (stock head 391.8 tok/s), 4 concurrent **734.2 tok/s**, cold start **31.5 s** — full public-only tables in [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md).
 - Baseline before optimization: **130–210 tok/s** (`c=1`).
 
@@ -38,9 +44,14 @@ cd sglang-rtxpro6000
 python3 -m pip install flashinfer-python==0.6.17 ninja
 python3 tools/assemble_flashinfer.py
 export TARGET_MODEL=/path/to/Qwen3.8-Flash-Next-NVFP4   # hyperpro: ThinkingCap overlay dir
-CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # or FLASH_NEXT_EDITION=hyperpro
+CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # strict lossless; or FLASH_NEXT_EDITION=hyperpro (CONC=4|8)
 
-# hyperloop (non-pro standard base + Looped Transformer + packed MXFP4 KV):
+# Optional v5 opt-in flags (default OFF):
+#   SGLANG_THINK_GUARD=1           (ThinkGuard-CUSUM + DRY-Spec; default think_only)
+#   SGLANG_PLE_Q4=1                (CPU 4-bit N-gram PLE PTQ, -48.75% PLE RAM)
+#   SGLANG_SM120_SUB4BIT_MOE=1     (experimental minigun32 512/512 3-bit MoE residency)
+
+# hyperloop v5 (non-pro standard base + Looped Transformer + v5 accuracy guards):
 hf download aiueo52/Qwen3.8-Flash-Next-HyperLoop --local-dir ./hyperloop-adapters
 export LOOP_ADAPTER_DIR=./hyperloop-adapters
 CONC=4 FLASH_NEXT_EDITION=hyperloop bash serve-fast.sh wa  # LOOP_PRESET=synth (default, T=2) | rlvr2 (T=3) | s1b2k (T=3)
@@ -48,26 +59,26 @@ CONC=4 FLASH_NEXT_EDITION=hyperloop bash serve-fast.sh wa  # LOOP_PRESET=synth (
 bash serve-fast.sh minigun32
 ```
 
-Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash-next`). To plug in the faster public [H4 MTP head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4), see [Using H4 with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork).
+Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash-next`). All SM120 CUDA/C++ extensions auto-JIT-compile into `$SGLANG_JIT_CACHE_DIR` on first start. To plug in the faster public [H4 MTP head](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4), see [Using H4 with the fork](docs/updates/2026-11-30.md#using-it-with-the-fork).
 
 ### Before you use it
 
 - **GPU**: RTX PRO 6000 Blackwell (96 GB; other sm120 GPUs untested).
-- **RAM & VRAM**: ~100 GiB host RAM at default (`FLASH_NEXT_HICACHE_GB=32`, peak 100.5 GiB) and 7 GB VRAM reserved for desktop display (`DISPLAY_RESERVE_GB=7`). Lower RAM/VRAM with `FLASH_NEXT_HICACHE_GB` or `EXPERT_TIER_K` ([guide](docs/updates/2026-10-27.md#requirements-and-how-to-run)).
-- **First start**: compiles FlashInfer/SGLang kernels with `nvcc` (~25 min on 12 CPUs, `MAX_JOBS=2`, peak ~20 GiB RAM); cached on subsequent starts.
+- **RAM & VRAM**: ~100 GiB host RAM at default (`FLASH_NEXT_HICACHE_GB=32`, peak 100.5 GiB; set `SGLANG_PLE_Q4=1` to cut PLE RAM by `25 GB`, or lower `FLASH_NEXT_HICACHE_GB`/`EXPERT_TIER_K`) and 7 GB VRAM reserved for desktop display (`DISPLAY_RESERVE_GB=7`; [guide](docs/updates/2026-10-27.md#requirements-and-how-to-run)). Warm page-cache MoE bulk loading auto-enables only when `MemTotal >= 180 GiB`, `MemAvailable >= 120 GiB`, and cgroup `memory.max >= 180 GiB` (otherwise falls back to `O_DIRECT`).
+- **First start**: compiles FlashInfer/SGLang/SM120 kernels with `nvcc` (~25 min on 12 CPUs, `MAX_JOBS=2`, peak ~20 GiB RAM); cached on subsequent starts.
 - **Security**: binds to `127.0.0.1` with unauthenticated inference endpoints. **Do not expose to a network without an authenticating proxy** ([details](docs/updates/2026-10-27.md#server-access-and-redaction)).
 
 ## Editions
 
 | Name | Design goal | What it enables |
 |---|---|---|
-| **`normal`** | **Strict non-degrading baseline** | FP8 dense/KV + exact lossless SM120 speedups only (`PRUNE_TAU=0`, `SGLANG_GDN_QKVZ_NVFP4=0`, lossless BF16 HC prefill). Preserves long-context fidelity (250K needle `1.000`). |
-| **`super`** | **Practical speedups (no OEA)** | Adds `PRUNE_TAU=0.08`, RHT-256 MSE 4-bit dense (`d4_rht`), H22 hybrid `lm_head`, and FP8 HC prefill without approximate MoE routing (`OEA=0`). |
-| **`hyper`** / **`hyperpro`** | **Aggressive tok/s push (>1,000 tok/s)** | Full SM120 stack: `d4_rht` + H22 49K dual-stream `lm_head` + unified 32K+256 4-in-1 draft head + SM120 low-M NVFP4 Fused MoE (`SGLANG_SM120_LOWM_MOE=1`) + in-prologue Q14 batch-consensus L-OEA (`L4_guard_k6_k3_cons`, `bs=1..8`) + fused RHT-256/QSA/HC kernels. The **`pro`** suffix applies the [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) weight overlay. |
-| **`hyperloop`** | **Shorter `<think>` + higher coding accuracy (non-pro)** | Standard `RadixArk` base (no ThinkingCap) + full `hyper` v3 kernel stack + real-packed `RHT-256 + OCP MXFP4` KV (`-29%` KV VRAM at `T=2` vs FP8 `T=1`) + Looped Transformer (`T=2`/`T=3`, [HyperLoop adapters](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)). Cuts coding `<think>` tokens by 58–72%, raises coding pass rate (`71.7% → 96.7–98.3%`), and finishes **1.38–1.89× faster** wall-clock ([notes](docs/updates/2026-12-03-hyperloop.md)). |
-| **`minigun`** / **`minigun32`** *(experimental)* | **High-concurrency 16/32-stream** | Pinned MoE expert tiering (`ExpertTierBulkLoader`, `K=416/368`) + sparse high-BS graphs + packed 4-bit MXFP4 KV cache (~1.7M KV tokens on one 96 GB GPU, 30.8 s start-up). |
+| **`normal`** | **Strict non-degrading baseline** | FP8 dense/KV + exact lossless SM120 speedups only (`PRUNE_TAU=0`, `SGLANG_GDN_QKVZ_NVFP4=0`, lossless BF16 HC prefill, exact SM120 low-M MoE v2.6 deterministic FP32 finalize, lossless Hybrid PLD `W=32`, SM120 draft-fast + CUDA 13 `WHILE`). All approximate v4/v5 kernels stay OFF; preserves **GSM8K 197/200**, **2×48K** & **1×250K needle VT 1.000**. |
+| **`super`** | **Practical speedups (no OEA)** | Adds `PRUNE_TAU=0.08`, RHT-256 MSE 4-bit dense (`d4_rht`), H22 hybrid `lm_head`, FP8 HC prefill, SM120 low-M MoE v2.6 det, and Hybrid PLD `W=32` without approximate MoE routing (`OEA=0`). |
+| **`hyper`** / **`hyperpro`** | **Full v4+v5 SM120 stack** | `d4_rht` + H22 49K `lm_head` + unified 32K+256 draft head + SM120 low-M MoE v2.6 det (`M<=64`) + v5 native FP4×FP4 `OMMA.SF.16864` MoE v3 (`M>=16`) + 1-launch NVFP4 Shared Expert + 1-launch GDN `qkvz+ba` (`M<=8`) + 0-atomic `out_proj v4` (`M<=4`) + SM120 draft-fast + CUDA 13 `WHILE` + Hybrid PLD `W=32` + Poisson batch Q14 L-OEA (`bs=1..8`) + fast prefill & boot. The **`pro`** suffix applies the [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) weight overlay. |
+| **`hyperloop`** | **Shorter `<think>` + higher coding accuracy (non-pro)** | Standard `RadixArk` base + v4+v5 engine with 64L/80L accuracy guards (`PRUNE_TAU=0`, `L1_guard_p2_k4`, exact W4A16 MoE v2.6 det, SE CUDA guard) + Triton fused cross-pass/LoRA kernels + Hybrid PLD `W=32` + Looped Transformer (`T=2`/`T=3`, [HyperLoop adapters](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop); FP8 KV at `CONC<=4, T=2`, packed RHT-256 MXFP4 KV at `CONC>=8` or `T>=3`). Cuts coding `<think>` tokens by 58–72%, raises coding pass rate (`71.7% → 96.7–98.3%`), and pairs cleanly with opt-in `SGLANG_THINK_GUARD=1` ([v5 notes](docs/updates/2026-12-07-v5-hyperloop.md) · [v3 adapter notes](docs/updates/2026-12-03-hyperloop.md)). |
+| **`minigun`** / **`minigun32`** *(experimental)* | **High-concurrency 16/32-stream** | Pinned MoE expert tiering (`ExpertTierBulkLoader`, `K=416/368`) + SM120 low-M MoE (`M<=64`) + route-only Q14 L-OEA + sparse high-BS graphs + packed MXFP4 KV (~1.7M KV tokens, 24.3 s warm boot, 1,933 tok/s `code c=32`). Opt-in `SGLANG_SM120_SUB4BIT_MOE=1` enables 512/512 3-bit residency (`2,128 tok/s` `c=32`, decode-focused). |
 
-<sub>Public fork [`6398fe0`](https://github.com/aiueo52/sglang-rtxpro6000/commit/6398fe0a0) (`flash-next-fast`) ships all five editions (`normal`, `super`, `hyper`, `hyperpro`, `hyperloop`) and the `minigun`/`minigun32` profiles.</sub>
+<sub>Public fork [`29c4bb9f9`](https://github.com/aiueo52/sglang-rtxpro6000/commit/29c4bb9f90dfea5f98ee48cbf939dfe6e8edfa1e) (`flash-next-fast`) ships all five editions (`normal`, `super`, `hyper`, `hyperpro`, `hyperloop`), `minigun`/`minigun32`, and all opt-in v5 flags.</sub>
 
 ## Documentation
 
@@ -75,7 +86,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 |---|---|
 | How the speedups work | [`docs/how-it-works.md`](docs/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md) · [`docs/roofline.md`](docs/roofline.md) |
 | What did not work (rejected ideas) | [`docs/what-did-not-work.md`](docs/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md) |
-| Public-fork benchmarks & update history | [`docs/updates/2026-12-04-v3-full10.md`](docs/updates/2026-12-04-v3-full10.md) · [`docs/updates/2026-12-03-hyperloop.md`](docs/updates/2026-12-03-hyperloop.md) · [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
+| Public-fork benchmarks & update history | [`docs/updates/2026-12-07-v5-hyperloop.md`](docs/updates/2026-12-07-v5-hyperloop.md) · [`docs/updates/2026-12-04-v3-full10.md`](docs/updates/2026-12-04-v3-full10.md) · [`docs/updates/2026-12-03-hyperloop.md`](docs/updates/2026-12-03-hyperloop.md) · [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
 | All launcher options & fork README | [Fork `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/flash-next-fast/README.md) · [`docs/updates/2026-10-27.md#requirements-and-how-to-run`](docs/updates/2026-10-27.md#requirements-and-how-to-run) |
 | MTP heads & token maps | [H4 on Hugging Face](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md) |
 | Limitations, reproduction & repo map | [`docs/limitations.md`](docs/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md) · [`docs/repository-layout.md`](docs/repository-layout.md) · [`docs/README.md`](docs/README.md) |
