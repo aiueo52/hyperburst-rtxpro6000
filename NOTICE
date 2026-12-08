@@ -76,6 +76,9 @@ Apache-2.0 projects this work builds on (notices reproduced under section 4(d) o
       no upstream file header; covered by FlashInfer's LICENSE and NOTICE above.
   The added flashinfer/fused_moe/tactic_rows_policy.py (vt only) is Apache-2.0,
   Copyright 2026 aiueo52 and contributors.
+  The flash-next-fast fork v6 release (commit 31d982ca5e5252ea49348dabae8688f663aa30fb) also adds a
+  lazy flashinfer/cute_dsl/__init__.py overlay in both vt and vtoea variants (retaining FlashInfer's
+  Apache-2.0 license and NOTICE) and records all 27 overlay hashes in flashinfer-overlays/MANIFEST.json.
 
 - NVIDIA TensorRT-LLM, Copyright (c) NVIDIA CORPORATION, https://github.com/NVIDIA/TensorRT-LLM
   (Apache-2.0), via the FlashInfer MoE files above (they derive from TensorRT-LLM).
@@ -188,13 +191,21 @@ Other references (not redistributed here)
   https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop are derivatives of
   Qwen/Qwen3.8-Flash-Next under the Qwen Community License 1.0 (not redistributed here).
 - Algorithmic references implemented cleanly from scratch (Apache-2.0, Copyright 2026 aiueo52 and
-  contributors) in the flash-next-fast fork v4/v5 release (commit
-  29c4bb9f90dfea5f98ee48cbf939dfe6e8edfa1e):
+  contributors) in the flash-next-fast fork v4/v5/v6 releases (through commit
+  31d982ca5e5252ea49348dabae8688f663aa30fb):
   - ThinkGuard-CUSUM (arXiv:2606.02020), NoWait reflection suppression (arXiv:2506.08343),
-    DRY-Spec suffix-extension loop breaking (arXiv:2608.22761), and ASC-Think activation steering
+    DRY-Spec suffix-extension loop breaking (arXiv:2608.22761; extended to O(1) 4096-token window
+    with dry_reset_on_think_end ring reset in v6), and ASC-Think activation steering
     (arXiv:2507.04742).
-  - CPU 4-bit symmetric Gaussian Lloyd-Max N-gram PLE PTQ (arXiv:2610.31646, Chung & Du 2026).
+  - CPU 4-bit symmetric Gaussian Lloyd-Max N-gram PLE PTQ (arXiv:2610.31646, Chung & Du 2026) with
+    Zen 5 AVX-512 packing/gather.
   - Hybrid 3-bit E2M1-ODD MoE with Sinkhorn-Knopp column scaling (SINQ) and Super-Experts NVFP4
-    preservation, plus Blackwell PTX / resident grid-barrier decode kernels.
-  - Prompt Lookup Decoding (Hybrid PLD) and parallel Schur-complement block-doubling WY GDN
-    verification/recovery kernels.
+    preservation, plus Blackwell PTX / 0-spill / C5F clean-CTA-exit decode kernels.
+  - Prompt Lookup Decoding (Hybrid PLD + v6 PLD v2 ThinkTmpl), parallel Schur-complement
+    block-doubling WY GDN verification/recovery kernels, and opt-in TreeWY / LumoTree / Graft
+    dynamic speculative trees with SpecInfer / EAGLE-2 exact tree rejection sampling.
+  - Opt-in SM120 ReplaySSM v2 (FP8-E4M3 H0 read-copy + periodic K=8 split-FP32 checkpoint flush).
+  - Opt-in SparseCtx classical-IR pure-input_ids multi-hop prefill & KV selector (Okapi BM25, Robertson & Walker 1994; 6-hop co-occurrence entity graph; static embed_tokens 64-dim randomized SVD cosine; Reciprocal Rank Fusion, Cormack et al. 2009; Layer-2 PLE cross-span boundary hygiene).
+  - Note: in the flash-next-fast fork v6 release, python/sglang/kernels/ops/quantization/fp8_quantize.py
+    (LightSeek Foundation, MIT License) was modified to add Triton PDL synchronization while
+    retaining the full original LightSeek Foundation MIT notice (see the fork's THIRD_PARTY_NOTICES.md).

@@ -11,17 +11,28 @@
 
 ## 速度
 
-### 最新 v5 & `hyperloop` v5 実測（`2026-12-07`・フォーク [`29c4bb9f9`](https://github.com/aiueo52/sglang-rtxpro6000/commit/29c4bb9f90dfea5f98ee48cbf939dfe6e8edfa1e)）
+### 最新 v6 & `hyperloop` v6 公開（`2026-12-09`・フォーク [`31d982ca5`](https://github.com/aiueo52/sglang-rtxpro6000/commit/31d982ca5e5252ea49348dabae8688f663aa30fb)）
 
-RTX PRO 6000 Max-Q 1 枚での単発 (`c=1`) および並列生成速度（`CONC=4`/`CONC=8`, RAM 32 GB HiCache, 画面 OFF, `wa` 適応先読み, 作者の手元 MTP ヘッド・対応表で計測／v4＋v5＋`hyperloop` v5 のエンジン最適化はすべて公開フォーク `29c4bb9f9` に反映済み）。**思考 OFF のコピー/編集（`Hybrid PLD W=32`）と、思考 ON の通常 `fnbench` は必ず区別して計測・表記しています**（greedy）：
+**v6 の主な新機能（[詳細な日本語解説](docs/ja/updates/2026-12-09-v6.md)）**:
+- **長距離マルチターン・ツールコール安定性フォレンジック、C5F 全 111 箇所クリーン CTA EXIT ＆ `HB_STABLE_TOOLCALL=1`**: 専用ベンチ `bench/toolcall_long_stability.py`（4 シナリオ・24〜28 ターン・54K〜95.9K 文脈・5 モード）を新設し、SM120 Blackwell `PREEXIT` PDL レース（**全 111 箇所**: Triton `pdl_trigger` 64 箇所＋全 5 本 SM120 `.cu` `pdl_finish_cta` 47 箇所を **C5F クリーンハードウェア CTA EXIT** へ統一し **`0 PREEXIT` / `0 CCTL.IVALL` / Forced-Replay `+5.88%`**）、Split-K `.cg` リセット 12 箇所、`fast_topk` 同期、`reject_sampling` OOV `248319`、投機ペナルティ 88〜97% 欠落、`HybridPLD` `-1` OOB ＆スロットリーク、3 系統スクラッチ競合、および `hyperloop` の未 clone `anchor` 31 回破壊を完全根治。公式 5 モード長距離ツールコール検証の結果：
+  - **`v6 hyperpro` 既定**: **`349/351（99.43% Valid）`**・**後半 T21–35 `71/71（100.0%）`**・**構造破損 0 件**（`436.6 / 444.6 tok/s`、後半 `510–533 tok/s`）。
+  - **`v6 hyperpro` + `HB_STABLE_TOOLCALL=1`（1 フラグ安定プリセット）**: **`350/350（100.0% Valid / 100.0% Schema / 0 エラー）`**・**後半 T21–35 `70/70（100.0%）`**（`354.7–384.3 tok/s`、後半 `401–437 tok/s`）。安全実証済みの SM120 高速化（`MoE v3` / `H22 49K` / `SE_LOWBIT` / `HC_MODE` / `OUTPROJ_V4` / `PLD v2`）はすべて維持。
+  - **`v6 normal` 厳格隔離**: **`349/351（99.43%）`**・**後半 `72/72（100.0%）`**・**構造破損 0 件**・**`GSM8K 197/200 strict（98.5%）/ 198/200 lenient（99.0%）`**・**`2×48K`＆`1×250K VT 1.000`**。
+- **公式統合 `hyperpro` ABBA（`v5` vs `v6`・`CONC=4, HiCache=32G`）**: `fnbench` 4 分野幾何平均 **`635.1 → 659.7 tok/s（+3.87%）`**（`prose-ja +16.11%`, `agent-loop +2.54%`, `prose-en +0.87%`, `code-edit −2.99%`［`fwd/s +0.10%`］）、**`BetterBench` Prefill 2K〜64K 全深度向上**（`2K +0.84%`, `8K +1.61%`, `16K +2.17%`, **`32K +2.74%`［`17,948 tok/s`］**, **`64K +3.12%`［`17,613 tok/s`］**）、`BetterBench` Decode 合計 `c1 517.4 (−1.3%) / c4 1,081.7 (−2.0%) / c8 1,093.9 (+0.1%)`、**`GSM8K 194/200（97.0%）`**、**`2×48K VT 1.000`**、50 問 Logit-KL **`top1 50/50（100.0%）`（`kl_mean 0.0103`）**。
+- **SM120 SASS 最適化（`−133.7 µs/step`・全 1,229 カーネル 0-spill）＆無劣化 `PLD v2 ThinkTmpl`**: ネイティブ `cvt.rn.bf16x2.e4m3x2`、0-SMEM `MoE v2.6 fc2`（`−77.4 µs`）、`hc_k2_up_fp8`（`−30.7 µs`）、`se_fused_nvfp4` K128（`−5.1 µs`）、全 111 箇所 C5F クリーン CTA EXIT（全 1,229 SM120 カーネル **`0 B stack / 0 spill / 0 LDL / 0 STL`**）、さらに学習ゼロ・数学的無劣化 `PLD v2 ThinkTmpl`（`hyper`/`hyperpro`/`hyperloop` 既定 ON・`normal`/`super` OFF）。
+- **ウォーム起動 ＆ `SGLANG_PLE_Q4=1 (THP=0)`**: 単一スロット Warm Boot **`14.2 秒`**（`CONC=4, HiCache=32G` 公式統合中央値 **`22.7 秒`**、短文 TTFT p50 `50.5–52.7 ms`）。Zen 5 AVX-512 `ple_q4_cpu.cpp`（`5.59×` パック）＋ `SGLANG_PLE_Q4_THP=0`（Linux THP 48.15 秒コンパクション停止を解消）でホスト RAM RSS **`85.52 → 61.16 GB（−24.4 GB / −28.5%）`**、`CONC=4 HiCache=32G` 起動 **`25.3 秒`**（単一スロット `64.4 → 20.4 秒 [3.15×]`）・短文 TTFT `48.9 ms`。
+- **公式 `hyperloop` v6（`T=2` 64L・`anchor` 31 回破壊修正＋`dry_reset_on_think_end=1` 4,096 窓 DRY）**: **`coding_think-60` `57/60 → 59/60（98.3%, trunc=0）`**、**`GSM8K 195/200（97.5% strict / 196/200 lenient）`**、日本語 6K 長編小説 **`0/3` ループ（`rep120=0`・全 3 本 `finish=stop` 完結）**、`2×48K VT 1.000`、`fnbench` ループ上限到達 **`28/32 → 8/32`** ＆実効 `fwd/s` **`prose-ja +20.1%` / `prose-en +5.4%` / `agent-loop +3.0%`**。
+- **新規 v6 opt-in フラグ（すべて既定 OFF）**: `SGLANG_GDN_REPLAYSSM_V2=1`（**`minigun32 c=32` ABBA `2,011.2 → 2,232.8 tok/s [+11.02%]`**、`2×48K VT 1.000`；`hyperpro c=8 1,414 → 1,452 tok/s [+2.7%]`）、`SGLANG_SPARSE_CTX_ENABLE=1`（古典 IR ベースの純 `input_ids` 多段スパン選択：**240K `c=1` TTFT `27.5×`・KV `117.3×` 削減**、**240K `c=8` 実時間 `112.3s → 3.20s [35.1×]`**、**`2×48K VT 1.000`［5-hop `vt 1.000`］**、CPU フィルタ `9.78 ms`、追加 VRAM `0`）、`HB_STABLE_TOOLCALL=1`、無劣化 `TreeWY`/`LumoTree`/`Graft`、および `SGLANG_HB_BENCH_V2_HOOKS=1`（2 分・±0.2% Forced-Token Replay + 1-shot `concurrency=1` Logit-KL）。
+
+RTX PRO 6000 Max-Q 1 枚での単発 (`c=1`) および並列生成速度の基準表（`CONC=4`/`CONC=8`, RAM 32 GB HiCache, 画面 OFF, `wa` 適応先読み, 作者の手元 MTP ヘッド・対応表で計測／v4＋v5＋v6＋`hyperloop` v6 のエンジン最適化はすべて公開フォーク `31d982ca5` に反映済み）。**思考 OFF のコピー/編集（`Hybrid PLD W=32`）と、思考 ON の通常 `fnbench` は必ず区別して計測・表記しています**（greedy）：
 
 | エディション | コピー/編集 **思考 OFF**（`verbatim` / `ce04_nothink`） | `fnbench` **思考 ON**: `code-edit` | `agent-loop` | `prose-en` | `prose-ja` | BetterBench `c=4` / `c=8` |
 |---|---:|---:|---:|---:|---:|---:|
-| `normal` *(厳格)* | **1,547** / **1,475** tok/s | **787** tok/s | **480** tok/s | **310** tok/s | **325** tok/s | **724** / **715** tok/s |
-| `hyperpro` | **2,315** / **2,177** tok/s | **1,161** tok/s | **689** tok/s | **427** tok/s | **584** tok/s | **1,115** / **1,426** tok/s *(`CONC=8`)* |
-| `hyperloop` *(非 pro, `T=2`)* | **1,705** tok/s | **991** tok/s *(+`ThinkGuard`: **1,291**)* | **513** *(+`TG`: **561**)* | **443** *(+`TG`: **472**)* | **669*** *(下記監査参照)* | — |
+| `normal` *(v6 厳格)* | **1,547** / **1,475** tok/s | **891.0** tok/s | **467.6** tok/s | **305.3** tok/s | **328.3** tok/s | **715.8** / **722.4** tok/s |
+| `hyperpro` *(v6 ABBA)* | **2,315** / **2,177** tok/s | **1,162.6** tok/s | **626.9** tok/s | **428.4** tok/s | **607.4** tok/s | **1,081.7** / **1,093.9** *(c=4 設定)* · **1,452** *(`CONC=8 + ReplaySSM`)* |
+| `hyperloop` *(v6 非 pro `T=2` + DRY-4096)* | **1,705** tok/s | **705.4** *(p90 **836.3**)* tok/s | **510.4** tok/s | **391.0** tok/s | **386.0** tok/s *(`0/3` 6K ループ)* | — |
 
-<sub>※ `hyperloop` の `prose-ja` tok/s は 6K greedy 反復時の見かけ受理長膨張を含むため健全な散文生成速度ではありません。詳細は下記の正直な 6K `prose-ja` 監査および [`docs/ja/updates/2026-12-07-v5-hyperloop.md`](docs/ja/updates/2026-12-07-v5-hyperloop.md) を参照してください。</sub>
+<sub>※ v6 `hyperloop` の上記数値は既定の較正済 4,096 窓 DRY（`DRY_SCOPE=all, DRY_RESET_ON_THINK_END=1`）有効時の実測値です（`fnbench` ループ上限到達が `28/32 → 8/32` へ激減。v5 の見かけ `prose-ja` tok/s は無限反復による膨張であり、v6 の実効 `fwd/s` は `prose-ja +20.1%` 高速化）。公式 v6 ABBA 全表は [`docs/ja/updates/2026-12-09-v6.md`](docs/ja/updates/2026-12-09-v6.md) を参照してください。</sub>
 
 - **既定 ON の v4（7 トラック）+ v5 SM120 エンジン（`2026-12-07`・[`docs/ja/updates/2026-12-07-v5-hyperloop.md`](docs/ja/updates/2026-12-07-v5-hyperloop.md)）**:
   - **起動時間（ウォームとコールドを明確区別）**: ウォーム page-cache 起動（OS RAM ページキャッシュ → PCIe Gen5×16 `22.4 GiB/s`、`MemTotal >= 180 GiB` / cgroup `>= 180 GiB` 自動ガード成立時）は **`14.5–15.9 秒`**（`hyperpro` `14.57–14.95 秒`、`normal` `14.51–15.86 秒`、初回応答 `0.077–0.132 s`）。コールド純 `O_DIRECT` 起動（または `<180 GiB` cgroup フォールバック時）は **`18.8 秒`**（`18.83 秒`、初回応答 `0.123 s`）。`minigun32` はウォーム **24.3 秒**。
@@ -46,16 +57,21 @@ python3 tools/assemble_flashinfer.py
 export TARGET_MODEL=/path/to/Qwen3.8-Flash-Next-NVFP4   # hyperpro は ThinkingCap オーバーレイ
 CONC=4 FLASH_NEXT_EDITION=normal bash serve-fast.sh wa  # 厳格無劣化／hyperpro は FLASH_NEXT_EDITION=hyperpro (CONC=4|8)
 
-# 任意の v5 opt-in フラグ（既定 OFF）:
-#   SGLANG_THINK_GUARD=1           (ThinkGuard-CUSUM + DRY-Spec、既定 think_only)
-#   SGLANG_PLE_Q4=1                (CPU 4-bit N-gram PLE PTQ、PLE RAM -48.75%)
+# 任意の v5/v6 opt-in フラグ（既定 OFF、hyperloop DRY-4096 を除く）:
+#   HB_STABLE_TOOLCALL=1           (1 フラグ完全安定 hyperpro ツールコール: 350/350 = 100%/100%)
+#   SGLANG_THINK_GUARD=1           (ThinkGuard-CUSUM + 4096 窓 O(1) DRY-Spec + </think> リセット)
+#   SGLANG_PLE_Q4=1                (CPU 4-bit N-gram PLE PTQ、Host RSS -24.4 GB、起動 25.3 秒)
+#   SGLANG_GDN_REPLAYSSM_V2=1      (SM120 ReplaySSM v2、minigun32 c=32 +11.02% / hyperpro c=8 +2.7%)
+#   SGLANG_SPARSE_CTX_ENABLE=1     (古典IR純input_ids 32K-240K Prefill & KV選択: 240K c=1 27.5x, c=8 35.1x, KV 117x削減)
 #   SGLANG_SM120_SUB4BIT_MOE=1     (実験的 minigun32 512/512 3-bit 全常駐)
+#   SGLANG_GDN_TREE_WY=1           (実験的・無劣化動的投機ツリー +LUMOTREE_PLE/+GRAFT)
+#   SGLANG_HB_BENCH_V2_HOOKS=1     (opt-in Forced-Token Replay & 1-shot concurrency=1 Logit-KL)
 
-# hyperloop v5（非 pro 標準ベース＋Looped Transformer＋v5 精度ガード）:
+# hyperloop v6（非 pro 標準ベース＋Looped Transformer＋v6 anchor/Triton/64L-prepin＋既定 DRY-4096）:
 hf download aiueo52/Qwen3.8-Flash-Next-HyperLoop --local-dir ./hyperloop-adapters
 export LOOP_ADAPTER_DIR=./hyperloop-adapters
 CONC=4 FLASH_NEXT_EDITION=hyperloop bash serve-fast.sh wa  # LOOP_PRESET=synth (既定, T=2) | rlvr2 (T=3) | s1b2k (T=3)
-# minigun32（実験的 32 並列・ピン留めエキスパート階層化＋実パック MXFP4 KV）:
+# minigun32（実験的 32 並列・ピン留めエキスパート階層化＋実パック MXFP4 KV。SGLANG_GDN_REPLAYSSM_V2=1 併用で 2,232.8 tok/s ABBA）:
 bash serve-fast.sh minigun32
 ```
 
@@ -74,11 +90,11 @@ bash serve-fast.sh minigun32
 |---|---|---|
 | **`normal`** | **厳格な無劣化基準** | 密層/KV の FP8 化と出力を変えない SM120 最適化のみ（`PRUNE_TAU=0`, `SGLANG_GDN_QKVZ_NVFP4=0`, 無劣化 BF16 HC Prefill、厳密 SM120 低 M MoE v2.6 決定論 FP32 最終和、数学的無劣化 Hybrid PLD `W=32`、SM120 ドラフト高速化＋CUDA 13 `WHILE`）。近似 v4/v5 カーネルは全 OFF で **GSM8K 197/200**・**2×48K**・**1×250K ニードル VT 1.000** を維持。 |
 | **`super`** | **OEA なしの実用高速化** | 近似 MoE ルーティング（`OEA=0`）なしで `PRUNE_TAU=0.08`・RHT-256 MSE 4-bit 密層（`d4_rht`）・H22 ハイブリッド `lm_head`・FP8 HC Prefill・SM120 低 M MoE v2.6 det・Hybrid PLD `W=32` を適用。 |
-| **`hyper`** / **`hyperpro`** | **フル v4+v5 SM120 最適化** | `d4_rht`＋H22 49K `lm_head`＋統合 32K+256 ドラフトヘッド＋SM120 低 M MoE v2.6 det（`M<=64`）＋v5 ネイティブ FP4×FP4 `OMMA.SF.16864` MoE v3（`M>=16`）＋1-launch NVFP4 Shared Expert＋1-launch GDN `qkvz+ba`（`M<=8`）＋0-atomic `out_proj v4`（`M<=4`）＋SM120 ドラフト高速化＋CUDA 13 `WHILE`＋Hybrid PLD `W=32`＋Poisson バッチ Q14 L-OEA（`bs=1..8`）＋高速 Prefill ＆ 起動。末尾の **`pro`** は [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) 重みオーバーレイ適用。 |
-| **`hyperloop`** | **長考短縮＆コーディング精度向上（非 pro）** | 標準 `RadixArk` ベース＋v4+v5 エンジン＆ 64L/80L 精度ガード（`PRUNE_TAU=0`, `L1_guard_p2_k4`, 厳密 W4A16 MoE v2.6 det, SE CUDA 遮断）＋Triton 融合クロスパス/LoRA カーネル＋Hybrid PLD `W=32`＋Looped Transformer（`T=2`/`T=3`、[HyperLoop アダプタ](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)。`CONC<=4, T=2` は FP8 KV、`CONC>=8` または `T>=3` は実パック RHT-256 MXFP4 KV）。コーディング `<think>` を **58〜72% 削減**しつつ正答率を **71.7% → 96.7〜98.3%** へ引き上げ、opt-in `SGLANG_THINK_GUARD=1` とも好相性（[v5 詳細](docs/ja/updates/2026-12-07-v5-hyperloop.md) · [v3 アダプタ詳細](docs/ja/updates/2026-12-03-hyperloop.md)）。 |
-| **`minigun`** / **`minigun32`** *(実験中)* | **16/32 並列・大容量 KV** | ピン留め MoE エキスパート階層化（`ExpertTierBulkLoader`, `K=416/368`）＋SM120 低 M MoE（`M<=64`）＋route-only Q14 L-OEA＋疎な高 BS グラフ＋実パック MXFP4 KV（約 170 万トークン KV、ウォーム起動 24.3 秒、`code c=32` 1,933 tok/s）。opt-in `SGLANG_SM120_SUB4BIT_MOE=1` で 512/512 3-bit 全常駐（`c=32` 2,128 tok/s・デコード特化）。 |
+| **`hyper`** / **`hyperpro`** | **フル v4–v6 SM120 最適化** | `d4_rht`＋H22 49K `lm_head`＋統合 32K+256 ドラフトヘッド＋0-SMEM SM120 低 M MoE v2.6 det（`M<=64`）＋ネイティブ FP4×FP4 `OMMA.SF.16864` MoE v3（`M>=16`）＋1-launch NVFP4 Shared Expert（K128）＋1-launch GDN `qkvz+ba`（`M<=8`）＋0-atomic `out_proj v4`（`M<=4`）＋全 111 箇所 C5F クリーン CTA EXIT（`0 PREEXIT` / `0 CCTL.IVALL`）＋SM120 ドラフト高速化＋CUDA 13 `WHILE`＋Hybrid PLD `W=32`＋**`PLD v2 ThinkTmpl`**＋Poisson バッチ Q14 L-OEA（`bs=1..8`）＋高速 Prefill（`32K +2.74% / 64K +3.12%`）。50K〜95K 厳格マルチターン・ツールコール用途（`350/350 = 100.0%`）には **`HB_STABLE_TOOLCALL=1`** を付与。末尾の **`pro`** は [ThinkingCap](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4) 重みオーバーレイ適用。 |
+| **`hyperloop`** | **長考短縮＆コーディング精度向上（非 pro）** | 標準 `RadixArk` ベース＋v4–v6 エンジン＆ 64L/80L 精度ガード（`PRUNE_TAU=0`, `L1_guard_p2_k4`, 0-SMEM 厳密 W4A16 MoE v2.6 det, SE CUDA 遮断）＋v6 未 clone `anchor` 31 回破壊修正＋`M>=2` 融合 Triton 復活＋64L HiCache prepin（`557056`）＋Hybrid PLD `W=32`＋`PLD v2 ThinkTmpl`＋**既定の較正済 4,096 窓 DRY（`</think>` リングリセット）**（`DRY_SCOPE=all, DRY_LONG_BYPASS=24, DRY_SEED_PROMPT=0, DRY_RESET_ON_THINK_END=1`、`coding_think 59/60 [98.3%, trunc=0]`・`GSM8K 195/200`・6K 小説 `0/3` ループ、`SGLANG_THINK_GUARD=0` で解除可）＋Looped Transformer（`T=2`/`T=3`、[HyperLoop アダプタ](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)）（[v6 詳細](docs/ja/updates/2026-12-09-v6.md) · [v5 詳細](docs/ja/updates/2026-12-07-v5-hyperloop.md) · [v3 アダプタ詳細](docs/ja/updates/2026-12-03-hyperloop.md)）。 |
+| **`minigun`** / **`minigun32`** *(実験中)* | **16/32 並列・大容量 KV** | ピン留め MoE エキスパート階層化（`ExpertTierBulkLoader`, `K=416/368`）＋SM120 低 M MoE（`M<=64`）＋route-only Q14 L-OEA＋疎な高 BS グラフ＋実パック MXFP4 KV（約 170 万トークン KV、基準 `2,011.2 tok/s` `c=32`。opt-in `SGLANG_GDN_REPLAYSSM_V2=1` で **`2,232.8 tok/s [+11.02%]` ABBA**・`2×48K VT 1.000`）。opt-in `SGLANG_SM120_SUB4BIT_MOE=1` で 512/512 3-bit 全常駐（`c=32` 2,128 tok/s・デコード特化）。 |
 
-<sub>公開フォーク [`29c4bb9f9`](https://github.com/aiueo52/sglang-rtxpro6000/commit/29c4bb9f90dfea5f98ee48cbf939dfe6e8edfa1e)（`flash-next-fast`）では全 5 エディション（`normal`・`super`・`hyper`・`hyperpro`・`hyperloop`）・`minigun`/`minigun32`・全 v5 opt-in フラグが利用可能です。</sub>
+<sub>公開フォーク [`31d982ca5`](https://github.com/aiueo52/sglang-rtxpro6000/commit/31d982ca5e5252ea49348dabae8688f663aa30fb)（`flash-next-fast`）では全 5 エディション（`normal`・`super`・`hyper`・`hyperpro`・`hyperloop`）・`minigun`/`minigun32`・全 v5/v6 opt-in フラグが利用可能です。</sub>
 
 ## ドキュメント
 
@@ -86,7 +102,7 @@ bash serve-fast.sh minigun32
 |---|---|
 | 高速化の仕組み・根拠・限界速度 | [`docs/ja/how-it-works.md`](docs/ja/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md)（英） · [`docs/roofline.md`](docs/roofline.md)（英） |
 | うまくいかなかった実験（不採用一覧） | [`docs/ja/what-did-not-work.md`](docs/ja/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md)（英） |
-| 公開フォークの計測結果・更新履歴 | [`docs/ja/updates/2026-12-07-v5-hyperloop.md`](docs/ja/updates/2026-12-07-v5-hyperloop.md) · [`docs/ja/updates/2026-12-04-v3-full10.md`](docs/ja/updates/2026-12-04-v3-full10.md) · [`docs/ja/updates/2026-12-03-hyperloop.md`](docs/ja/updates/2026-12-03-hyperloop.md) · [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md) · [`docs/ja/updates/2026-10-27.md`](docs/ja/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
+| 公開フォークの計測結果・更新履歴 | [`docs/ja/updates/2026-12-09-v6.md`](docs/ja/updates/2026-12-09-v6.md) · [`docs/ja/updates/2026-12-07-v5-hyperloop.md`](docs/ja/updates/2026-12-07-v5-hyperloop.md) · [`docs/ja/updates/2026-12-04-v3-full10.md`](docs/ja/updates/2026-12-04-v3-full10.md) · [`docs/ja/updates/2026-12-03-hyperloop.md`](docs/ja/updates/2026-12-03-hyperloop.md) · [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md) · [`docs/ja/updates/2026-10-27.md`](docs/ja/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
 | 全起動オプション・フォーク本体 README | [フォーク `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/flash-next-fast/README.md)（英） · [`docs/ja/updates/2026-10-27.md#必要なものと起動方法`](docs/ja/updates/2026-10-27.md#必要なものと起動方法) |
 | MTP ヘッド・トークンマップ | [Hugging Face の H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md)（英） |
 | 限界と注意・再現手順・構成一覧 | [`docs/ja/limitations.md`](docs/ja/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md)（英） · [`docs/ja/repository-layout.md`](docs/ja/repository-layout.md) · [`docs/README.md`](docs/README.md) |

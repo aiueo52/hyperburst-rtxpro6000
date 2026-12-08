@@ -17,3 +17,16 @@ each has numbers in [`docs/rejected.md`](rejected.md). A few examples:
 | fixing the draft's attention prefix as a speed-up (2026-10) | no measurable change in acceptance over 8 server starts; ships only as a correctness fix |
 | draft-head candidate shortlists, sparse FP4 experts, lossless FP8 weight coding, narrower experts / HC bottleneck without retraining | all no-go (quality loss or no net speed-up) |
 | retraining the MTP head on more data (several rounds) | in-server acceptance on the benchmark workloads mostly did not improve |
+
+## 2026-12 v5 & v6 rejected / opt-in-only experiments
+
+| idea | result & why it did not become default |
+|---|---|
+| persistent 1-launch SM120 MoE (`b12x`-style) & CUDA 13.1 Green Contexts (v5) | persistent MoE was `+0.54` to `+3.29 ms` slower than our 2D-grid MoE at `M<=8`; Green Contexts spiked CUDA Graph inter-stream gaps `6.5×` (`24.1 → 156.3 µs`) |
+| `draft_head_4in1` `L2::evict_first` & `outproj_v3` `step_pair` (v6 SASS) | `L2::evict_first` evicted L2-resident draft weights and caused a **`+244.7%`** regression; `step_pair` regressed `+3.0%` (`+12 µs`) |
+| `FIFO-32K` draft vocab & `Draft TempCal` (v6 Step 1) | net slowdown on current heads (`FIFO-32K` BetterBench `c=1 −0.20%`; `TempCal` `−1.18%`, `code-edit T=0.8 −13.2%`); left default OFF |
+| Triton `TreeWY` / `LumoTree` / `Graft` dynamic speculative trees (`W∈{4,8}`, v6) | 100% lossless (`GSM8K 194/200`, `2×48K VT 1.000`) and highest acceptance (`tok/up = 4.17`), but Triton overhead (`+0.28..+0.58 ms/step` vs FlashInfer CuTe-DSL WY + `VT MaskTail`) caused net `−2.2%` on `BB c=1` (`T=0.8 −9.3%`); shipped opt-in default OFF |
+| small-scale public-data MTP distillation (3,995 prompts / 4.38M tok, v6) | improved offline acceptance (`3.350 → 3.406`, `agent +9.6%`, `ECE −51%..−71%`), `BB c=4 +2.48%`, and `normal code-edit +7.9%`, but better calibration lowered `p_max` by `−4.2 pp`, tripping the confidence early-stop policy tuned for overconfident heads (`BB c=1 −2.5%`); held pending joint threshold calibration |
+| `ReaDy` (`arXiv:2610.20503`) L22/L46 low-rank GDN state reader (v6) | fused 5 SM120 PDL kernels ran in `21.2 µs` (0-spill, `<128 MB` L2) and proved genuine causal GDN lift offline (`+2.53%`), but `+21.2 µs/step` exceeded acceptance gains on standard-length prompts (`BB c=1 −4.7%..−7.3%`); not merged into v6 default |
+| naive `membar.gl + bar.sync 0 + PREEXIT` PDL barrier across 111 sites (v6 Phase 2) | fixed the SM120 inter-warp race, but emitted ~150 `CCTL.IVALL` SM L1 cache flushes per step (`−5.64%` / `+0.36 ms/step` forced-replay regression); replaced by unified **C5F clean hardware CTA EXIT** across all 111 kernel-exit sites (`0 PREEXIT`, `0 CCTL.IVALL`, `+5.88%` forced-replay recovery) |
+| `DRY_SCOPE=all` without `</think>` ring reset on `hyperloop` (v6 Phase 2) | seeding the prompt or carrying `<think>` draft code across `</think>` penalized valid function signatures/code in the final answer and collapsed `coding_think-60` to `11/60 (18.3%)`; fixed by `dry_reset_on_think_end=1` + `DRY_LONG_BYPASS=24, DRY_SEED_PROMPT=0` (**`59/60 [98.3%, trunc=0]`** while keeping `0/3` 6K Japanese novel loops) |
