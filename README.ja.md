@@ -29,10 +29,10 @@ RTX PRO 6000 Max-Q 1 枚での単発 (`c=1`) および並列生成速度の基�
 | エディション | コピー/編集 **思考 OFF**（`verbatim` / `ce04_nothink`） | `fnbench` **思考 ON**: `code-edit` | `agent-loop` | `prose-en` | `prose-ja` | BetterBench `c=4` / `c=8` |
 |---|---:|---:|---:|---:|---:|---:|
 | `normal` *(v6 厳格)* | **1,547** / **1,475** tok/s | **891.0** tok/s | **467.6** tok/s | **305.3** tok/s | **328.3** tok/s | **715.8** / **722.4** tok/s |
-| `hyperpro` *(v6 ABBA)* | **2,315** / **2,177** tok/s | **1,162.6** tok/s | **626.9** tok/s | **428.4** tok/s | **607.4** tok/s | **1,081.7** / **1,093.9** *(c=4 設定)* · **1,452** *(`CONC=8 + ReplaySSM`)* |
+| `hyperpro` *(v6 ABBA)* | **2,315** / **2,177** tok/s | **1,162.6** tok/s | **626.9** tok/s | **428.4** tok/s | **607.4\*** tok/s | **1,081.7** / **1,093.9** *(c=4 設定)* · **1,452** *(`CONC=8 + ReplaySSM`)* |
 | `hyperloop` *(v6 非 pro `T=2` + DRY-4096)* | **1,705** tok/s | **705.4** *(p90 **836.3**)* tok/s | **510.4** tok/s | **391.0** tok/s | **386.0** tok/s *(`0/3` 6K ループ)* | — |
 
-<sub>※ v6 `hyperloop` の上記数値は既定の較正済 4,096 窓 DRY（`DRY_SCOPE=all, DRY_RESET_ON_THINK_END=1`）有効時の実測値です（`fnbench` ループ上限到達が `28/32 → 8/32` へ激減。v5 の見かけ `prose-ja` tok/s は無限反復による膨張であり、v6 の実効 `fwd/s` は `prose-ja +20.1%` 高速化）。公式 v6 ABBA 全表は [`docs/ja/updates/2026-12-09-v6.md`](docs/ja/updates/2026-12-09-v6.md) を参照してください。</sub>
+<sub>\* `hyperpro`（既定 DRY OFF）の greedy 6K `prose-ja` は大半の設問で後半反復に入り `Hybrid PLD` が反復列にヒットして最大 `843 tok/s` まで加速しています。非反復設問の実測中央値は **約 440 tok/s** です（`SGLANG_THINK_GUARD=1` で DRY-4096 を有効化可能。v6 `hyperloop` は既定で DRY-4096 有効のためループ上限到達が `28/32 → 8/32` へ激減し、実効 `fwd/s` は `prose-ja +20.1%` 高速化）。公式 v6 ABBA 全表は [`docs/ja/updates/2026-12-09-v6.md`](docs/ja/updates/2026-12-09-v6.md) を参照してください。</sub>
 
 - **既定 ON の v4（7 トラック）+ v5 SM120 エンジン（`2026-12-07`・[`docs/ja/updates/2026-12-07-v5-hyperloop.md`](docs/ja/updates/2026-12-07-v5-hyperloop.md)）**:
   - **起動時間（ウォームとコールドを明確区別）**: ウォーム page-cache 起動（OS RAM ページキャッシュ → PCIe Gen5×16 `22.4 GiB/s`、`MemTotal >= 180 GiB` / cgroup `>= 180 GiB` 自動ガード成立時）は **`14.5–15.9 秒`**（`hyperpro` `14.57–14.95 秒`、`normal` `14.51–15.86 秒`、初回応答 `0.077–0.132 s`）。コールド純 `O_DIRECT` 起動（または `<180 GiB` cgroup フォールバック時）は **`18.8 秒`**（`18.83 秒`、初回応答 `0.123 s`）。`minigun32` はウォーム **24.3 秒**。
