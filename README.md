@@ -1,15 +1,66 @@
 <p align="center"><img src="docs/images/hyperburst-logo.png" alt="hyperburst" width="600"></p>
 
-# Hyperburst: fast Qwen3.8-Flash-Next on one RTX PRO 6000 Blackwell
+# hyperburst: fast Mistral 5 Nano (`95B-A7B`) & Qwen3.8-Flash-Next on one RTX PRO 6000 Blackwell
 
 [日本語版 README](README.ja.md) ·
-[Runnable fork (`flash-next-fast`)](https://github.com/aiueo52/sglang-rtxpro6000/tree/flash-next-fast) ·
-[Public MTP head H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) ·
-[HyperLoop adapters](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)
+[Mistral 5 Nano Engine (`mistral5/`)](mistral5/) ·
+[Mistral 5 Overlays (`Mistral-5-Nano-hyperburst`)](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst) ·
+[Qwen3.8 Fork (`flash-next-fast`)](https://github.com/aiueo52/sglang-rtxpro6000/tree/flash-next-fast) ·
+[Qwen3.8 MTP H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) ·
+[Qwen3.8 HyperLoop](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)
 
-Engineering notes, patches, benchmarks and launch configs for running **Qwen3.8-Flash-Next (NVFP4)** fast on **one NVIDIA RTX PRO 6000 Blackwell Max-Q (96 GB, 300–325 W)** — built on [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000).
+Native `SM120a` engines, kernels, speculative/looped adapters, and verified benchmarks for running **Mistral 5 Nano Preview (`NemoChonk-Nano-95B-A7B-Preview`, 95.2B-A6.7B)** — via our standalone C++20 / CUDA 13 engine **[`hyperburst` & `hyperloop` in `mistral5/`](mistral5/)** — and **Qwen3.8-Flash-Next (NVFP4)** — built on [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000) — on **one NVIDIA RTX PRO 6000 Blackwell Max-Q (96 GB, 300–325 W)**.
 
-## Speed
+---
+
+## NEW (`2026-12-21`): `hyperburst` & `hyperloop` (`Mistral 5 Nano Preview` on 1× RTX PRO 6000)
+
+**Full technical report & benchmark diagnostics:** [`docs/updates/2026-12-21-mistral5-hyperloop.md`](docs/updates/2026-12-21-mistral5-hyperloop.md) · **Standalone C++20/CUDA 13 engine:** [`mistral5/`](mistral5/) · **Public overlays:** [`aiueo52/Mistral-5-Nano-hyperburst`](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst)
+
+- **`hyperloop` (`--mode hyperloop`, Rank-256 Residual-Gate `T=2` Tail-8 Looped Transformer + Dual-Span `D8` Tree8):** Iterates sublayers `64..71` twice (`~0.86 ms` extra round cost with expert-route reuse), achieving **lower held-out Gold NLL (`1.3653 → 1.2642`, `-0.1011`) and lower blind 10-passage Prose Perplexity (`20.7436 → 20.2552`, `-0.4884`) than the strict lossless `normal` base model**, `59/60` (`EOS 60/60`) on Blind Thinking Eval, and `15/15` (`Math 3/3`) on live serving while running at **`423.34` CUDA decode / `405.51` HTTP tok/s (`27.27 ms` TTFT)** on single-client `prose-en` (`thinking ON`) and **`1,835.3` CUDA tok/s** at `c=32`.
+- **`hyper` (`--precision hyper`, 1-pass Dual-Span `[THINK]` vs `Answer` `D8` Tree8):** Runs directly on unmodified `mistralai/NemoChonk-Nano-95B-A7B-Preview` base weights (per our `Editions` convention, `pro` is reserved for external ThinkingCap base weight overlays) at **`489.77` CUDA decode / `469.64` HTTP tok/s (`24.34 ms` TTFT)** on `prose-en` (`thinking ON`), **`510.99` decode / `484.80` HTTP tok/s** across `All-15`, **`743.54` decode tok/s** on `code-edit`, **`912.25` decode / `773.90` HTTP tok/s** on no-think `copy/edit`, and **`2,014.1` CUDA decode tok/s** at `c=32`.
+- **100% Custom `SM120a` C++20 / CUDA 13 Engine (`0` cuBLAS):** **608 / 608** `sm_120a` SASS functions verified at **`0` stack / `0` spill / `0` `LDL` / `0` `STL`**, featuring `160-CTA` Tensor-Core `pole_tensor` Latent-MoE, 2-tile 96-CTA paired `GDP` WY-Householder + PDL, `0.00 ms` in-graph Dual-Span `[THINK]`/`Answer` adapter pointer switching (`c=1`), multi-SM compact non-greedy sampling, and compact short-prompt prefill.
+- **5-Suite Public Frontier Benchmark (`hyperloop`, `1,334/1,334` completed trials, `0` errors):** **AIME 2025 I+II `100.0%` (`120/120` across 4 repeats, `0` truncations)**, **Google IFEval `92.42%` (`500/541`)**, **GPQA-Diamond `83.84%` (`166/198`; `91.71%` [`166/181`] non-truncated)**, **LiveCodeBench v6 `78.29%` (`137/175`)**, and **AllenAI IFBench `73.00%` (`219/300`)**.
+
+| benchmark / metric (`1× RTX PRO 6000 Max-Q`, 300 W) | **`hyperloop`** (`--mode hyperloop`, `T=2`) | **`hyper`** (`--precision hyper`, 1-pass) | **`normal`** (`--precision normal`, lossless) |
+| --- | ---: | ---: | ---: |
+| `prose-en` (think ON, CUDA / HTTP tok/s) | **`423.34` / `405.51`** | **`489.77` / `469.64`** | `272.57` / `258.62` |
+| `prose-ja` (think ON, CUDA / HTTP tok/s) | `385.14` / `371.26` | **`486.55` / `470.70`** | `233.31` / `224.88` |
+| `All-15` pooled (think ON, CUDA / HTTP tok/s) | **`426.84` / `403.60`** | **`510.99` / `484.80`** | `294.52` / `279.78` |
+| `code-edit` (think ON, CUDA / HTTP tok/s) | `640.27` / `556.15` | **`743.54` / `646.72`** | `363.90` / `334.38` |
+| `tool-call` (think ON, CUDA / HTTP tok/s) | `609.17` / `346.85` | **`653.45` / `393.25`** | `400.29` / `222.81` |
+| `copy/edit` (no-think, CUDA / HTTP tok/s)\* | `895.81` / `750.12` | **`912.25` / `773.90`** | `594.56` / `493.75` |
+| Batch `c=4 / c=8 / c=32` (CUDA decode tok/s) | `466.0` / `922.5` / **`1,835.3`** | `552.1` / `1,014.0` / **`2,014.1`** | `487.9` / `817.5` / `2,044.8` |
+| TTFT (`prose-en`) | **`27.27 ms`** | **`24.34 ms`** | `46.88 ms` |
+| | | | |
+| Held-out Gold NLL *(2,412 tok; lower = better)* | **`1.2642`** *(beats base)* | `1.5523` | `1.3653` |
+| Blind 10-Passage Prose PPL *(lower = better)* | **`20.2552`** *(beats base)* | `28.7300` | `20.7436` |
+| Blind 60-Item Thinking Eval (`EOS`) | **`59 / 60` (`60/60`)** | `59 / 60` (`59/60`) | `59 / 60` (`60/60`) |
+| **AIME 2025 I+II** (`30×4 = 120`, `\boxed{}`) | **`100.0%` (`120 / 120`)** | — | — |
+| **Google IFEval** (`541`, strict prompt) | **`92.42%` (`500 / 541`)** | — | — |
+| **GPQA-Diamond** (`198`, `\boxed{A..D}`) | **`83.84%` (`166 / 198`)** | — | — |
+| **LiveCodeBench v6** (`175`, `test6_only`) | **`78.29%` (`137 / 175`)** | — | — |
+| **AllenAI IFBench** (`300`, strict prompt) | **`73.00%` (`219 / 300`)** | — | — |
+
+<sub>\* On `copy/edit` (`reasoning_effort="none"`), `hyperloop` and `hyper` wrapped edited functions in Markdown code fences (`0/3` on strict raw un-fenced AST parse vs `normal` `3/3`); on thinking-ON `All-15`, `hyperloop` finished `15/15` (`Math 3/3`) vs `hyper` and `normal` `14/15`. Public 5-suite Frontier benchmarks were evaluated on `hyperloop` at `c=6, seed=42, T=1.0, top_p=1.0, min_p=0.005` with `65,536` max completion tokens (`reasoning_effort="max"`) on GPQA-Diamond, AIME 2025, and LiveCodeBench v6 and `32,768` (`reasoning_effort="high"`) on IFEval and IFBench (`hyper` and `normal` omitted `—`). AIME 2025 reports standard final `\boxed{}` integer accuracy (`120/120 = 100.0%`: `pass@1 = avg@4 = maj@4 = 100.0%`, `0` truncations; legacy raw parser `99/120 = 82.50%`); GPQA-Diamond reports single-final `\boxed{A..D}` accuracy (`166/198 = 83.84%`, `166/181 = 91.71%` non-truncated; Mistral 5 Nano formats inline LaTeX `\(\boxed{\mathrm{B}}\)` which an un-delimited regex misses on `195/198` items). Full tables & diagnostics: [`docs/updates/2026-12-21-mistral5-hyperloop.md`](docs/updates/2026-12-21-mistral5-hyperloop.md).</sub>
+
+### `hyperburst` Quick Start (`Mistral 5 Nano Preview`)
+
+```bash
+git clone https://github.com/aiueo52/hyperburst-rtxpro6000.git
+cd hyperburst-rtxpro6000/mistral5
+python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy torch
+hf download aiueo52/Mistral-5-Nano-hyperburst --local-dir ./overlays
+python3 build_sm120.py --jobs 4 --verify-sass
+
+export HBM5_MODEL_PATH=/path/to/NemoChonk-Nano-95B-A7B-Preview
+export PYTHONPATH="$PWD/python"
+python3 -m hyperburst_mistral5.server --mode hyperloop      # flagship T=2 looped (or --precision hyper / --precision normal)
+```
+
+---
+
+## Qwen3.8-Flash-Next speed (v6 & `hyperloop` v6)
 
 ### Latest v6 & `hyperloop` v6 release (`2026-12-09`, fork [`31d982ca5`](https://github.com/aiueo52/sglang-rtxpro6000/commit/31d982ca5e5252ea49348dabae8688f663aa30fb))
 
@@ -102,7 +153,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 |---|---|
 | How the speedups work | [`docs/how-it-works.md`](docs/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md) · [`docs/roofline.md`](docs/roofline.md) |
 | What did not work (rejected ideas) | [`docs/what-did-not-work.md`](docs/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md) |
-| Public-fork benchmarks & update history | [`docs/updates/2026-12-09-v6.md`](docs/updates/2026-12-09-v6.md) · [`docs/updates/2026-12-07-v5-hyperloop.md`](docs/updates/2026-12-07-v5-hyperloop.md) · [`docs/updates/2026-12-04-v3-full10.md`](docs/updates/2026-12-04-v3-full10.md) · [`docs/updates/2026-12-03-hyperloop.md`](docs/updates/2026-12-03-hyperloop.md) · [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
+| Public-fork benchmarks & update history | [`docs/updates/2026-12-21-mistral5-hyperloop.md`](docs/updates/2026-12-21-mistral5-hyperloop.md) · [`mistral5/README.md`](mistral5/README.md) · [`docs/updates/2026-12-09-v6.md`](docs/updates/2026-12-09-v6.md) · [`docs/updates/2026-12-07-v5-hyperloop.md`](docs/updates/2026-12-07-v5-hyperloop.md) · [`docs/updates/2026-12-04-v3-full10.md`](docs/updates/2026-12-04-v3-full10.md) · [`docs/updates/2026-12-03-hyperloop.md`](docs/updates/2026-12-03-hyperloop.md) · [`docs/updates/2026-11-30.md`](docs/updates/2026-11-30.md) · [`docs/updates/2026-10-27.md`](docs/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
 | All launcher options & fork README | [Fork `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/flash-next-fast/README.md) · [`docs/updates/2026-10-27.md#requirements-and-how-to-run`](docs/updates/2026-10-27.md#requirements-and-how-to-run) |
 | MTP heads & token maps | [H4 on Hugging Face](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md) |
 | Limitations, reproduction & repo map | [`docs/limitations.md`](docs/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md) · [`docs/repository-layout.md`](docs/repository-layout.md) · [`docs/README.md`](docs/README.md) |
@@ -114,6 +165,7 @@ Serves an OpenAI-compatible API at `http://127.0.0.1:8001/v1` (model name `flash
 **Code & token map licenses.** Code in this repository is under **Apache License 2.0** (`LICENSE`), matching SGLang and FlashInfer (see `NOTICE`). Patch hunks touching files derived from `flash-linear-attention` (MIT) and `causal-conv1d` (BSD-3-Clause) keep their original licenses (`licenses/`, `NOTICE`). The two public token maps (`public_49152.pt`, `public_32768.pt`) and their `.sources.json` files are derived from public datasets including Wikipedia and are licensed under **CC BY-SA 4.0** (not Apache-2.0; see `NOTICE` and the fork's `THIRD_PARTY_NOTICES.md`). The MUSA `fused_add_rms_norm_kernel.mu` and Hunyuan3D `rasterizer.*` / `mesh_processor.cpp` files were removed for licensing reasons and are unavailable in the fork.
 
 **Model weights (not included).** Weights have separate terms — read each model card before use:
+- [mistralai/NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) (`9cd610c`) and [aiueo52/Mistral-5-Nano-hyperburst](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst) (`mtp_dual_d8/` & `hyperloop/`): **Mistral 5 Ecosystem Open-Weight License** (`Attribution notice: 2026 - Mistral`; not Apache-2.0; includes commercial conditions above threshold / MaaS).
 - [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/de4b8e4d43b917e7706784d8bb445c9af86a3540) (`de4b8e4`), [bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4/tree/df3922b21fc28a8604cc9b31451495690d155194) (`df3922b`), [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4/tree/cbae682eb40e1deac2991fd5691ad2a8835d7d15) (`cbae682`), and [aiueo52/Qwen3.8-Flash-Next-HyperLoop](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop/tree/30e00b4e1608aa2a80cb332aa312260f9a1537f5) (`30e00b4`): **Qwen Community License 1.0** (not Apache-2.0; includes conditions on some commercial uses).
 - [RadixArk/Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/RadixArk/Qwen3.8-Flash-Next-NVFP4/tree/7b719225242aacd3dbd3f9407468c2ee9a9d2594) (`7b71922`): listed as `other`, referring to the source model's terms.
 

@@ -170,6 +170,14 @@ Attributions:
 Other references (not redistributed here)
 ===================================================================================================
 
+- Model: Mistral 5 Nano Preview (mistralai/NemoChonk-Nano-95B-A7B-Preview on Hugging Face,
+  revision 9cd610c3f4de49ebdaed5ca745acee74757713d6) and the public speculative/looped overlay
+  weights at aiueo52/Mistral-5-Nano-hyperburst (mtp_dual_d8/ and hyperloop/). Both the base
+  model and derivative overlay weights are governed by the Mistral 5 Ecosystem Open-Weight License
+  (Attribution notice: 2026 - Mistral; https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/main/LICENSE.md),
+  not Apache-2.0; this repository contains no Mistral model or overlay weight files. All C++20,
+  CUDA 13 (SM120a), and Python engine code under mistral5/ was written cleanly from scratch for
+  hyperburst (Mistral 5 Nano) and is licensed under Apache-2.0 (Copyright 2026 aiueo52 and contributors).
 - Model: Qwen/Qwen3.8-Flash-Next and the NVFP4 checkpoint RadixArk/Qwen3.8-Flash-Next-NVFP4 on
   Hugging Face. Qwen3.8-Flash-Next is under the Qwen Community License 1.0
   (https://huggingface.co/Qwen/Qwen3.8-Flash-Next/raw/main/LICENSE), not Apache-2.0; this repository

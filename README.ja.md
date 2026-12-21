@@ -1,15 +1,66 @@
 <p align="center"><img src="docs/images/hyperburst-logo.png" alt="hyperburst" width="600"></p>
 
-# Hyperburst: Qwen3.8-Flash-Next を RTX PRO 6000 Blackwell 1 枚で高速化
+# hyperburst: Mistral 5 Nano (`95B-A7B`) ＆ Qwen3.8-Flash-Next を RTX PRO 6000 Blackwell 1 枚で高速化
 
 [English README](README.md) ·
-[動かせるフォーク (`flash-next-fast`)](https://github.com/aiueo52/sglang-rtxpro6000/tree/flash-next-fast) ·
-[公開 MTP ヘッド H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) ·
-[HyperLoop アダプタ](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)
+[Mistral 5 Nano エンジン (`mistral5/`)](mistral5/README.ja.md) ·
+[Mistral 5 公開オーバーレイ (`Mistral-5-Nano-hyperburst`)](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst) ·
+[Qwen3.8 フォーク (`flash-next-fast`)](https://github.com/aiueo52/sglang-rtxpro6000/tree/flash-next-fast) ·
+[Qwen3.8 公開 MTP H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) ·
+[Qwen3.8 HyperLoop](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop)
 
-**Qwen3.8-Flash-Next (NVFP4)** を **NVIDIA RTX PRO 6000 Blackwell Max-Q (96 GB, 300–325 W) 1 枚**で高速に動かすための最適化パッチ・起動設定・計測記録リポジトリです（土台: [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000)）。
+**Mistral 5 Nano Preview (`NemoChonk-Nano-95B-A7B-Preview`, 95.2B-A6.7B)** 向けのスタンドアロン C++20 / CUDA 13 推論エンジン **[`hyperburst` & `hyperloop` (`mistral5/`)](mistral5/README.ja.md)**、および **Qwen3.8-Flash-Next (NVFP4)** 向けの最適化パッチ・起動設定・計測記録（土台: [jpezzulli/sglang-rtxpro6000](https://github.com/jpezzulli/sglang-rtxpro6000)）を **NVIDIA RTX PRO 6000 Blackwell Max-Q (96 GB, 300–325 W) 1 枚**向けにまとめたリポジトリです。
 
-## 速度
+---
+
+## NEW (`2026-12-21`): `hyperburst` & `hyperloop`（`Mistral 5 Nano Preview` 単一 GPU ネイティブ C++/CUDA エンジン）
+
+**技術詳細・全ベンチマーク解説:** [`docs/ja/updates/2026-12-21-mistral5-hyperloop.md`](docs/ja/updates/2026-12-21-mistral5-hyperloop.md) · **C++20/CUDA 13 エンジン本体:** [`mistral5/`](mistral5/README.ja.md) · **公開オーバーレイ重み:** [`aiueo52/Mistral-5-Nano-hyperburst`](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst)
+
+- **`hyperloop`（`--mode hyperloop`、Rank-256 Residual-Gate `T=2` Tail-8 Looped Transformer + Dual-Span `D8` Tree8）**: 最終 8 サブレイヤ（`64..71`）をエキスパート経路再利用つきで 2 周反復（追加コスト `~0.86 ms`/round）することで、**厳密無損失の `normal` ベースモデルより低い Held-out Gold NLL（`1.3653 → 1.2642`, `-0.1011`）および低い Prose Perplexity（`20.7436 → 20.2552`, `-0.4884`）を達成**（Blind 思考 60 問 `59/60`・EOS `60/60`、ライブ 15 問 `15/15` 全完走［`Math 3/3`］）しながら、`prose-en`（思考 ON、`c=1`）で **`423.34` CUDA decode / `405.51` HTTP tok/s（TTFT `27.27 ms`）**、`c=32` で **`1,835.3` CUDA tok/s** を実現。
+- **`hyper`（`--precision hyper`、1-pass Dual-Span `[THINK]` vs `Answer` `D8` Tree8）**: 無改変の `mistralai/NemoChonk-Nano-95B-A7B-Preview` ベース重み上で動作（本リポジトリのエディション命名規則により `pro` は外部 ThinkingCap 重みオーバーレイ専用）し、`prose-en`（思考 ON）で **`489.77` CUDA decode / `469.64` HTTP tok/s（TTFT `24.34 ms`）**、`All-15` 統合 **`510.99` decode / `484.80` HTTP tok/s**、`code-edit` **`743.54` decode tok/s**、思考 OFF `copy/edit` **`912.25` decode / `773.90` HTTP tok/s**、`c=32` **`2,014.1` CUDA decode tok/s**。
+- **フルカスタム `SM120a` C++20 / CUDA 13 エンジン（`0` cuBLAS）**: 全 **608 / 608** `sm_120a` SASS 関数で **`0` stack / `0` spill / `0` `LDL` / `0` `STL`** を検証済み。`160-CTA` Tensor-Core `pole_tensor` Latent-MoE、2 タイル 96-CTA 統合 `GDP` WY-Householder + PDL、単一 CUDA Graph 内オーバーヘッド `0.00 ms` の `[THINK]`/`Answer` アダプタ切替（`c=1`）、マルチ SM 圧縮非 Greedy サンプリング、短プロンプト Compact Prefill を搭載。
+- **公開 5 大 Frontier ベンチマーク（`hyperloop`、全 `1,334/1,334` 試行完走・エラー `0`）**: **AIME 2025 I+II `100.0%`（`120/120` 4 回全満点・切詰 `0`）**、**Google IFEval `92.42%`（`500/541`）**、**GPQA-Diamond `83.84%`（`166/198`；未切り詰め分 `91.71%` [`166/181`]）**、**LiveCodeBench v6 `78.29%`（`137/175`）**、**AllenAI IFBench `73.00%`（`219/300`）**。
+
+| ベンチマーク / 指標（`1× RTX PRO 6000 Max-Q`, 300 W） | **`hyperloop`** (`--mode hyperloop`, `T=2`) | **`hyper`** (`--precision hyper`, 1-pass) | **`normal`** (`--precision normal`, 無損失) |
+| --- | ---: | ---: | ---: |
+| `prose-en` (思考 ON, CUDA / HTTP tok/s) | **`423.34` / `405.51`** | **`489.77` / `469.64`** | `272.57` / `258.62` |
+| `prose-ja` (思考 ON, CUDA / HTTP tok/s) | `385.14` / `371.26` | **`486.55` / `470.70`** | `233.31` / `224.88` |
+| `All-15` 統合 (思考 ON, CUDA / HTTP tok/s) | **`426.84` / `403.60`** | **`510.99` / `484.80`** | `294.52` / `279.78` |
+| `code-edit` (思考 ON, CUDA / HTTP tok/s) | `640.27` / `556.15` | **`743.54` / `646.72`** | `363.90` / `334.38` |
+| `tool-call` (思考 ON, CUDA / HTTP tok/s) | `609.17` / `346.85` | **`653.45` / `393.25`** | `400.29` / `222.81` |
+| `copy/edit` (思考 OFF, CUDA / HTTP tok/s)\* | `895.81` / `750.12` | **`912.25` / `773.90`** | `594.56` / `493.75` |
+| バッチ `c=4 / c=8 / c=32` (CUDA decode tok/s) | `466.0` / `922.5` / **`1,835.3`** | `552.1` / `1,014.0` / **`2,014.1`** | `487.9` / `817.5` / `2,044.8` |
+| TTFT (`prose-en`) | **`27.27 ms`** | **`24.34 ms`** | `46.88 ms` |
+| | | | |
+| Held-out Gold NLL *(2,412 tok; 低いほど優秀)* | **`1.2642`** *(ベース超え)* | `1.5523` | `1.3653` |
+| Blind 10-Passage Prose PPL *(低いほど優秀)* | **`20.2552`** *(ベース超え)* | `28.7300` | `20.7436` |
+| Blind 60 問思考評価 (`EOS`) | **`59 / 60` (`60/60`)** | `59 / 60` (`59/60`) | `59 / 60` (`60/60`) |
+| **AIME 2025 I+II** (`30×4 = 120`, `\boxed{}`) | **`100.0%` (`120 / 120`)** | — | — |
+| **Google IFEval** (`541`, 厳格プロンプト) | **`92.42%` (`500 / 541`)** | — | — |
+| **GPQA-Diamond** (`198`, `\boxed{A..D}`) | **`83.84%` (`166 / 198`)** | — | — |
+| **LiveCodeBench v6** (`175`, `test6_only`) | **`78.29%` (`137 / 175`)** | — | — |
+| **AllenAI IFBench** (`300`, 厳格プロンプト) | **`73.00%` (`219 / 300`)** | — | — |
+
+<sub>\* `copy/edit`（`reasoning_effort="none"`）では `hyperloop`・`hyper` が編集後コードを Markdown コードフェンス付きで返したため、フェンス無し生 Python 構文木一致では `0/3`（`normal` は `3/3`）；思考 ON の `All-15` では `hyperloop` が `15/15` 全完走（`Math 3/3`、`hyper`・`normal` は `14/15`）。公開 5 スイート Frontier ベンチマークは `hyperloop` を `c=6, seed=42, T=1.0, top_p=1.0, min_p=0.005`、GPQA / AIME / LCB v6 は上限 `65,536`（`reasoning_effort="max"`）、IFEval / IFBench は上限 `32,768`（`reasoning_effort="high"`）で計測（`hyper`・`normal` は未実施 `—`）。AIME 2025 は標準最終 `\boxed{}` 整数採点（`120/120 = 100.0%`: `pass@1 = avg@4 = maj@4 = 100.0%`、切詰 `0`；旧生パーサ `99/120 = 82.50%`）、GPQA-Diamond は単一最終 `\boxed{A..D}` 採点（`166/198 = 83.84%`、未切り詰め分 `166/181 = 91.71%`；Mistral 5 Nano のインライン LaTeX `\(\boxed{\mathrm{B}}\)` 表記によりデリミタ非対応の旧正規表現では `195/198` 件が無回答扱い）。全詳細: [`docs/ja/updates/2026-12-21-mistral5-hyperloop.md`](docs/ja/updates/2026-12-21-mistral5-hyperloop.md)。</sub>
+
+### `hyperburst` クイックスタート（`Mistral 5 Nano Preview`）
+
+```bash
+git clone https://github.com/aiueo52/hyperburst-rtxpro6000.git
+cd hyperburst-rtxpro6000/mistral5
+python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy torch
+hf download aiueo52/Mistral-5-Nano-hyperburst --local-dir ./overlays
+python3 build_sm120.py --jobs 4 --verify-sass
+
+export HBM5_MODEL_PATH=/path/to/NemoChonk-Nano-95B-A7B-Preview
+export PYTHONPATH="$PWD/python"
+python3 -m hyperburst_mistral5.server --mode hyperloop      # 主役 T=2 looped（または --precision hyper / --precision normal）
+```
+
+---
+
+## Qwen3.8-Flash-Next の速度（v6 & `hyperloop` v6）
 
 ### 最新 v6 & `hyperloop` v6 公開（`2026-12-09`・フォーク [`31d982ca5`](https://github.com/aiueo52/sglang-rtxpro6000/commit/31d982ca5e5252ea49348dabae8688f663aa30fb)）
 
@@ -102,7 +153,7 @@ bash serve-fast.sh minigun32
 |---|---|
 | 高速化の仕組み・根拠・限界速度 | [`docs/ja/how-it-works.md`](docs/ja/how-it-works.md) · [`docs/optimizations.md`](docs/optimizations.md)（英） · [`docs/roofline.md`](docs/roofline.md)（英） |
 | うまくいかなかった実験（不採用一覧） | [`docs/ja/what-did-not-work.md`](docs/ja/what-did-not-work.md) · [`docs/rejected.md`](docs/rejected.md)（英） |
-| 公開フォークの計測結果・更新履歴 | [`docs/ja/updates/2026-12-09-v6.md`](docs/ja/updates/2026-12-09-v6.md) · [`docs/ja/updates/2026-12-07-v5-hyperloop.md`](docs/ja/updates/2026-12-07-v5-hyperloop.md) · [`docs/ja/updates/2026-12-04-v3-full10.md`](docs/ja/updates/2026-12-04-v3-full10.md) · [`docs/ja/updates/2026-12-03-hyperloop.md`](docs/ja/updates/2026-12-03-hyperloop.md) · [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md) · [`docs/ja/updates/2026-10-27.md`](docs/ja/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
+| 公開フォークの計測結果・更新履歴 | [`docs/ja/updates/2026-12-21-mistral5-hyperloop.md`](docs/ja/updates/2026-12-21-mistral5-hyperloop.md) · [`mistral5/README.ja.md`](mistral5/README.ja.md) · [`docs/ja/updates/2026-12-09-v6.md`](docs/ja/updates/2026-12-09-v6.md) · [`docs/ja/updates/2026-12-07-v5-hyperloop.md`](docs/ja/updates/2026-12-07-v5-hyperloop.md) · [`docs/ja/updates/2026-12-04-v3-full10.md`](docs/ja/updates/2026-12-04-v3-full10.md) · [`docs/ja/updates/2026-12-03-hyperloop.md`](docs/ja/updates/2026-12-03-hyperloop.md) · [`docs/ja/updates/2026-11-30.md`](docs/ja/updates/2026-11-30.md) · [`docs/ja/updates/2026-10-27.md`](docs/ja/updates/2026-10-27.md) · [`docs/timeline.md`](docs/timeline.md) |
 | 全起動オプション・フォーク本体 README | [フォーク `README.md`](https://github.com/aiueo52/sglang-rtxpro6000/blob/flash-next-fast/README.md)（英） · [`docs/ja/updates/2026-10-27.md#必要なものと起動方法`](docs/ja/updates/2026-10-27.md#必要なものと起動方法) |
 | MTP ヘッド・トークンマップ | [Hugging Face の H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4) · [`docs/train-your-own-mtp-head.md`](docs/train-your-own-mtp-head.md) · [`tokenmaps/README.md`](tokenmaps/README.md)（英） |
 | 限界と注意・再現手順・構成一覧 | [`docs/ja/limitations.md`](docs/ja/limitations.md) · [`docs/reproduce.md`](docs/reproduce.md)（英） · [`docs/ja/repository-layout.md`](docs/ja/repository-layout.md) · [`docs/README.md`](docs/README.md) |
@@ -114,6 +165,7 @@ bash serve-fast.sh minigun32
 **コードおよびトークンマップのライセンス。** 本リポジトリのコードは SGLang・FlashInfer と同じく **Apache License 2.0**（`LICENSE`、詳細は `NOTICE`）です。`flash-linear-attention`（MIT）および `causal-conv1d`（BSD-3-Clause）由来ファイルに触れるパッチ部分は元ライセンスを維持します（`licenses/`, `NOTICE`）。公開トークンマップ 2 種（`public_49152.pt`, `public_32768.pt`）および `.sources.json` は Wikipedia 等の公開データ由来のため **CC BY-SA 4.0**（Apache-2.0 ではありません。`NOTICE` およびフォークの `THIRD_PARTY_NOTICES.md` 参照）です。ライセンス上の理由により MUSA `fused_add_rms_norm_kernel.mu` および Hunyuan3D の `rasterizer.*` / `mesh_processor.cpp` はフォークから削除されており利用できません。
 
 **モデルの重み（本リポジトリには含まれません）。** 利用前に各モデルカードとライセンスを確認してください：
+- [mistralai/NemoChonk-Nano-95B-A7B-Preview](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) (`9cd610c`) および [aiueo52/Mistral-5-Nano-hyperburst](https://huggingface.co/aiueo52/Mistral-5-Nano-hyperburst)（`mtp_dual_d8/` & `hyperloop/`）: **Mistral 5 Ecosystem Open-Weight License**（`Attribution notice: 2026 - Mistral`、Apache-2.0 ではなく収益閾値超・Model as a Service 提供時に商用条件あり）。
 - [Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next/tree/de4b8e4d43b917e7706784d8bb445c9af86a3540) (`de4b8e4`), [bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/bottlecapai/ThinkingCap-Qwen3.8-Flash-Next-NVFP4/tree/df3922b21fc28a8604cc9b31451495690d155194) (`df3922b`), [aiueo52/Qwen3.8-Flash-Next-MTP-H4](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-MTP-H4/tree/cbae682eb40e1deac2991fd5691ad2a8835d7d15) (`cbae682`), [aiueo52/Qwen3.8-Flash-Next-HyperLoop](https://huggingface.co/aiueo52/Qwen3.8-Flash-Next-HyperLoop/tree/30e00b4e1608aa2a80cb332aa312260f9a1537f5) (`30e00b4`): **Qwen Community License 1.0**（Apache-2.0 ではなく一部商用利用に条件あり）。
 - [RadixArk/Qwen3.8-Flash-Next-NVFP4](https://huggingface.co/RadixArk/Qwen3.8-Flash-Next-NVFP4/tree/7b719225242aacd3dbd3f9407468c2ee9a9d2594) (`7b71922`): カード表記は `other`（元モデルの条件を参照）。
 

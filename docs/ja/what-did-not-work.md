@@ -24,3 +24,9 @@
 - **`ReaDy`（`arXiv:2610.20503`）L22/L46 低ランク GDN 状態リーダー（v6）**: 5 カーネル融合 SM120 PDL を `21.2 µs`（0-spill・`<128 MB` L2）まで絞り込みオフライン因果寄与（`+2.53%`）を実証したが、`+21.2 µs/step` のコストが通常長プロンプトの受理長改善を上回り `BB c=1 −4.7%..−7.3%`。v6 既定には未統合
 - **全 111 箇所への素朴な `membar.gl + bar.sync 0 + PREEXIT` PDL バリア（v6 Phase 2）**: SM120 ワープ間レースは根治したが、1 ステップ約 150 回の `CCTL.IVALL`（SM L1 キャッシュフラッシュ）を誘発し Forced-Token Replay が `−5.64%`（`+0.36 ms/step`）低下。全 111 箇所（すべてカーネル終了点）を **C5F クリーンハードウェア CTA EXIT** へ統一することで `0 PREEXIT`・`0 CCTL.IVALL`・Forced-Replay `+5.88%` 回復を同時達成
 - **`hyperloop` で `</think>` リセットなしの `DRY_SCOPE=all` + `DRY_SEED_PROMPT=1`（v6 Phase 2）**: プロンプトの関数定義や `<think>` 内の下書きコードが最終回答へ持ち越されて誤ペナルティされ、`coding_think-60` が `11/60 (18.3%)` へ崩壊。`dry_reset_on_think_end=1`（`</think>` で DRY リング初期化）＋`DRY_LONG_BYPASS=24, DRY_SEED_PROMPT=0` の導入により **`59/60 (98.3%, trunc=0)`** かつ日本語 6K 小説 `0/3` ループを両立
+
+## 2026-12-21 `hyperburst` & `hyperloop`（`Mistral 5 Nano`）の不採用実験
+
+- **ステップ別アダプタなしでの標準 MTP 4 ステップ目以降の展開**: 標準チェックポイントの MTP は `mtp.depth = 3` で事前学習されているため、そのまま 4 ステップ目以降を自己回帰展開すると `[THINK]` 区間で特徴ドリフトが急増し検証帯域コストが受理増分を上回った。思考区間・回答区間それぞれに実ターゲット分布から蒸留した Dual-Span 8 ステップ Rank-256 `D8` アダプタ（`mtp_dual_d8/`）＋適応信頼度停止を導入して解決
+- **目標整合蒸留やループ補正なしの 1-pass Block-32 活性・SubMoE 圧縮単体での品質維持**: 1-pass `hyper` は `prose-en` で `489.8` decode / `469.6` HTTP tok/s に到達する一方、Held-out Gold NLL（`1.3653 → 1.5523`）・Prose PPL（`20.74 → 28.73`）は `normal` ベースより上昇する。末尾 8 サブレイヤに蒸留済み Rank-256 Residual-Gate `T=2` ブリッジ（`hyperloop`）を導入したことで、`423.3` decode / `405.5` HTTP tok/s を維持したまま無損失ベースを下回る `Gold NLL 1.2642`・`Prose PPL 20.26` を達成
+- **短プロンプト時のコールド BF16 Tail-MoE フォールバック＆ホスト同期付きパディング Prefill**: 64 トークン以下の短文プロンプトを通常のホスト同期付き Prefill 経路に流すと `prose-en` TTFT が `47〜56 ms` に留まったため、非パディング 10 整数ストライド経路保存つきの短プロンプト Compact Prefill を初回デコードへホスト待機なしで直結し、TTFT を `24.3 ms`（`hyper`）/ `27.3 ms`（`hyperloop`）へ半減

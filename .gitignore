@@ -7,3 +7,6 @@ __pycache__/
 bench/runs/
 tokenmaps/*.pt
 tokenmaps/*.json
+mistral5/build/
+mistral5/overlays/
+mistral5/python/*.so
