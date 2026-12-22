@@ -124,7 +124,7 @@ PYBIND11_MODULE(libhyperburst_mistral5_sm120, m) {
                         trace_verification,precision,spec,draft_shortlist,parse_history(history_policy),
                         mode,hybrid || drafter_topology=="dp",path,gap,draft_gamma,draft_fp4,
                         hybrid,root,spec_k,mass,tau,steps,tail,overlay,reuse,early,early_spec,beta,planes,min_depth,l2_mib,span,think_gap.value_or(steps==2?1.25f:1.5f)});
-        }), py::arg("capacity") = 8, py::arg("page_count") = 16384, py::arg("prefix_snapshots") = 32,
+        }), py::arg("capacity") = 8, py::arg("page_count") = 16384, py::arg("prefix_snapshots") = 64,
             py::arg("prefill_chunk") = 256, py::arg("rounds") = 4, py::arg("tree_width") = 1,
             py::kw_only(), py::arg("trace_verification") = false,
             py::arg("precision") = "normal", py::arg("spec_mode") = "",
@@ -162,6 +162,7 @@ PYBIND11_MODULE(libhyperburst_mistral5_sm120, m) {
            py::arg("temperature") = 1.f, py::arg("top_p") = 1.f, py::arg("min_p") = 0.005f,
            py::arg("image_positions") = std::vector<int32_t>{}, py::arg("image_bf16") = py::bytes(""),
            py::arg("top_k") = 0)
+        .def_property_readonly("max_context_tokens", &Scheduler::max_context_tokens)
         .def("stats", &Scheduler::stats, Release())
         .def("close", &Scheduler::close, Release());
 #ifdef HBM5_DIAGNOSTICS

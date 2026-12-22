@@ -119,7 +119,7 @@ Public 5-suite Frontier benchmarks (`1,334/1,334` completed trials, `0` errors) 
 | `--port PORT` | `8000` | Listening TCP port. |
 | `--capacity N` | `8` | Maximum concurrent active requests (`1..64`; use `32` for `c=32` batch runs). |
 | `--page-count N` | `16384` | Physical KV/state pages (`64` tokens/page; `16384` pages = `1,048,576` tokens). |
-| `--prefix-snapshots N` | `32` | Number of full FP32 GDP + DSA radix-cache prefix checkpoints (`0..8192`). |
+| `--prefix-snapshots N` | `64` | Number of full FP32 GDP + DSA radix-cache prefix checkpoints (`0..8192`). |
 | `--hyper-l2-mib N` | `64` (`hyper` / `hyperloop`) | CUDA L2 persisting cache hint window (`1..80` MiB) for `--precision hyper` / `--mode hyperloop`. |
 | `--verifier {linear3,linear6,linear8,tree8,tree16}` | `tree8` (`D8`) / `linear3` (stock) | Speculative verification schedule (`tree8` / `tree16` shared trees up to 4 active clients, auto-fallback to `linear3` at higher concurrency). |
 | `--drafter-overlay DIR` | auto `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | Explicit drafter overlay directory or `stock` / `d6` / `litetree_v2` (with `--drafter-path ./overlays/mtp_dual_d8`). |

@@ -27,6 +27,7 @@ class Radix {
         std::vector<int32_t> pages;
         uint64_t touched{};
         int pins=0;
+        bool terminal=false;
     };
     Node root_;
     std::unordered_map<Key,Node,Hash> edges_;
@@ -35,18 +36,21 @@ class Radix {
     std::vector<int32_t> free_;
     int base_;
     uint64_t clock_=0, hits_=0, reused_=0, evicted_=0, published_=0;
-    int victim(bool include_empty) const;
+    int slot_victim(bool allow_protected) const;
+    int page_victim() const;
     void drop(int) noexcept;
     void unref(int) noexcept;
     Node* walk(Node*,std::span<const int32_t>,int,bool);
     void prune(Node*) noexcept;
-    int lookup(std::span<const int32_t>);
+    int lookup(std::span<const int32_t>,int& split_out);
 public:
     struct Lease {
         std::vector<int32_t> pages;
         int consumed=0;               // prefill progress (may include a hit)
         int pin=-1, pending=-1;       // snapshot being read / written
         int boundary=0;               // next unpublished absolute boundary
+        int split=0;                  // page-aligned prefix divergence in tree
+        bool pending_terminal=false;
         bool share=false;
         Lease()=default;
         Lease(const Lease&)=delete;
@@ -55,7 +59,8 @@ public:
     Radix(int pages,int snapshots,int slot_base);
     Radix(const Radix&)=delete;
     Radix& operator=(const Radix&)=delete;
-    void open(Lease&, std::span<const int32_t> prompt,int generation_limit,bool share);
+    void open(Lease&, std::span<const int32_t> prompt,int initial_extra,bool share);
+    bool extend(Lease&, int total_pages);
     // The state is published only after the corresponding GPU work succeeds.
     // A full-page prefix may be used only when at least one more prompt ID is known.
     int prepare(Lease&,int end,int prompt_length);

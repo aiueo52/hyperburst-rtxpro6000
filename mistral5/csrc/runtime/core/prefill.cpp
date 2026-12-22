@@ -28,7 +28,9 @@ void PrefillPlan::append(PrefillMap m,int slot,Radix& arena,Radix::Lease& l,int 
     // lookahead. Use the same terminal matrix width on the cold single-request
     // path. Fusing a 1..64 row tail into its prefix can change accumulation
     // order, even though a later hit sees exactly the same prompt IDs.
-    if (destination>=0 && end==length) end=l.boundary;
+    const int terminal=(length-1)/page*page;
+    if (destination>=0) end=l.boundary;
+    else if (l.share && first<terminal && end==length) end=terminal;
     sessions[batch]=slot;
     ending[batch]=end;
     context=std::max(context,end);

@@ -235,6 +235,9 @@ class Service:
 
     def start(self, spec: dict):
         chat = self.prepare(spec)
+        budget = getattr(self.engine, "max_context_tokens", MAX_CONTEXT)
+        if isinstance(budget, int) and len(chat.prompts) < budget:
+            chat.params["max_new_tokens"] = min(chat.params["max_new_tokens"], budget - len(chat.prompts))
         try:
             ticket = self.engine.submit(chat.prompts, **chat.params)
         except ValueError as e:

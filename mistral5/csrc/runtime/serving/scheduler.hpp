@@ -35,7 +35,7 @@ class Scheduler final {
     struct Job {
         Request request;
         std::shared_ptr<Channel> channel;
-        int pages = 0, generated = 0, bypasses = 0;
+        int pages = 0, prompt_len = 0, generated = 0, bypasses = 0;
         size_t host_bytes() const;
     };
     const Options options_;
@@ -60,6 +60,7 @@ public:
     Scheduler& operator=(const Scheduler&) = delete;
     ~Scheduler();
     std::shared_ptr<Ticket> submit(Request request);
+    int max_context_tokens() const;
     Stats stats() const;
     void close();
 };

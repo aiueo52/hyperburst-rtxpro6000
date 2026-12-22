@@ -21,6 +21,15 @@ constexpr size_t max_queued_bytes = size_t{512} << 20;
 
 bool valid_id(int value) { return value >= 0 && value < vocabulary; }
 
+int step_lookahead(const Options& o) {
+    const int extent = o.spec_mode == "tree16" ? 16 : (o.spec_mode == "linear3" ? 4 : 8);
+    return o.rounds * extent;
+}
+
+int context_budget(const Options& o) {
+    return int(std::min<int64_t>(context, int64_t(o.page_count) * page_size));
+}
+
 void validate(const Options& o) {
     if (o.capacity < 1 || o.capacity > 64 || o.page_count <= 0 ||
         o.prefix_snapshots < 0 || o.rounds < 1 || o.rounds > 16 ||
@@ -34,10 +43,13 @@ void validate(const Options& o) {
         throw std::invalid_argument("invalid scheduler options");
 }
 
-int validate(const Request& r) {
+int validate(Request& r, const Options& o) {
     if (r.prompt.empty() || r.max_new_tokens < 1 || r.max_new_tokens >= context ||
-        r.prompt.size() > size_t(context - r.max_new_tokens))
+        r.prompt.size() >= size_t(context))
         throw std::invalid_argument("prompt and generation must fit in 1,048,576 tokens");
+    const int budget = context_budget(o);
+    if (int(r.prompt.size()) >= budget)
+        throw std::invalid_argument("request exceeds configured page budget");
     if (!valid_id(r.eos_token) || !std::ranges::all_of(r.prompt, valid_id))
         throw std::invalid_argument("invalid Tekken ID");
     if (!std::isfinite(r.temperature) || r.temperature < 0 ||
@@ -56,7 +68,9 @@ int validate(const Request& r) {
     }
     if (std::ranges::any_of(r.image_bf16, [](uint16_t x){ return (x & 0x7f80) == 0x7f80; }))
         throw std::invalid_argument("non-finite image projection");
-    return (int(r.prompt.size()) + r.max_new_tokens + page_size - 1) / page_size;
+    r.max_new_tokens = std::min(r.max_new_tokens, budget - int(r.prompt.size()));
+    const int initial_extra = std::min(r.max_new_tokens, step_lookahead(o));
+    return (int(r.prompt.size()) + initial_extra + page_size - 1) / page_size;
 }
 
 void validate(const Delta& d, const Request& request, int generated) {
@@ -221,13 +235,18 @@ void Scheduler::close() {
     if (worker_.joinable()) worker_.join();
 }
 
+int Scheduler::max_context_tokens() const {
+    return context_budget(options_);
+}
+
 std::shared_ptr<Ticket> Scheduler::submit(Request request) {
-    int pages = validate(request);
+    int pages = validate(request, options_);
     if (pages > options_.page_count)
         throw std::invalid_argument("request exceeds configured page budget");
     auto channel = std::make_shared<Channel>();
     auto ticket = std::shared_ptr<Ticket>(new Ticket(channel));
-    Job job{std::move(request), std::move(channel), pages};
+    const int prompt_len = int(request.prompt.size());
+    Job job{std::move(request), std::move(channel), pages, prompt_len};
     {
         std::lock_guard guard(mu_);
         if (fatal_) std::rethrow_exception(fatal_);
@@ -313,6 +332,7 @@ std::optional<Scheduler::Job> Scheduler::pop(int available_pages) {
 
 void Scheduler::run(Backend& backend) {
     const int capacity = options_.capacity;
+    const int lookahead = step_lookahead(options_);
     std::vector<std::optional<Job>> active(capacity);
     std::vector<int> batch;
     std::vector<std::shared_ptr<Channel>> finishing;
@@ -385,6 +405,7 @@ void Scheduler::run(Backend& backend) {
             if (emitted.size() != batch.size())
                 throw std::runtime_error("backend batch cardinality mismatch");
             for (size_t j = 0; j < batch.size(); ++j) {
+                if (emitted[j].out_of_pages) continue;
                 Job& job = *active[batch[j]];
                 validate(emitted[j], job.request, job.generated);
             }
@@ -392,13 +413,31 @@ void Scheduler::run(Backend& backend) {
                 const int slot = batch[j];
                 Job& job = *active[slot];
                 const auto& d = emitted[j];
+                if (d.out_of_pages) {
+                    if (job.channel->reject(std::make_exception_ptr(
+                            Overloaded("KV page pool exhausted during concurrent decode"))))
+                        ++rejected;
+                    release(slot);
+                    continue;
+                }
                 job.generated += int(d.tokens.size());
                 bool delivered = job.channel->publish(d);
                 if (d.finished && delivered) {
                     finishing.push_back(job.channel);
                     ++completed;
                 }
-                if (!delivered || d.finished) release(slot);
+                if (!delivered || d.finished) {
+                    release(slot);
+                } else {
+                    const int target_tokens = job.prompt_len +
+                        std::min(job.request.max_new_tokens, job.generated + lookahead);
+                    const int target_pages = (target_tokens + page_size - 1) / page_size;
+                    if (target_pages > job.pages) {
+                        const int grow = std::min(available, target_pages - job.pages);
+                        job.pages += grow;
+                        available -= grow;
+                    }
+                }
             }
             update();
             for (const auto& channel : finishing) channel->complete();

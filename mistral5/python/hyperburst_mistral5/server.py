@@ -216,7 +216,7 @@ def build_parser() -> argparse.ArgumentParser:
                           "(defaults to HBM5_OVERLAY_DIR or ./overlays).")
     cli.add_argument("--capacity", type=int, default=8)
     cli.add_argument("--page-count", type=int, default=16384)
-    cli.add_argument("--prefix-snapshots", type=int, default=32)
+    cli.add_argument("--prefix-snapshots", type=int, default=64)
     cli.add_argument("--prefill-chunk", type=int, default=256)
     cli.add_argument("--rounds", type=int, default=4)
     cli.add_argument("--precision", choices=("normal", "turbo", "hyper"))

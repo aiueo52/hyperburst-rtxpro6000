@@ -105,7 +105,7 @@ python3 -m hyperburst_mistral5.server --precision normal
 | `--port PORT` | `8000` | 待受 TCP ポート。 |
 | `--capacity N` | `8` | 同時アクティブ上限（`1..64`、`c=32` バッチ時は `32`）。 |
 | `--page-count N` | `16384` | 物理 KV/状態ページ数（`64` tok/page、`16384` ページ = `1,048,576` トークン）。 |
-| `--prefix-snapshots N` | `32` | フル FP32 GDP + DSA 基数キャッシュチェックポイント数（`0..8192`）。 |
+| `--prefix-snapshots N` | `64` | フル FP32 GDP + DSA 基数キャッシュチェックポイント数（`0..8192`）。 |
 | `--hyper-l2-mib N` | `64` (`hyper` / `hyperloop`) | `--precision hyper` / `--mode hyperloop` 時の CUDA L2 永続キャッシュヒント枠（`1..80` MiB）。 |
 | `--verifier {linear3,linear6,linear8,tree8,tree16}` | `tree8` (`D8`) / `linear3` (標準) | 投機検証スケジュール（4 並列以下で共有木 `tree8`/`tree16`、それ以上は自動で `linear3`）。 |
 | `--drafter-overlay DIR` | 自動 `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | 明示的なドラフタディレクトリまたは `stock` / `d6` / `litetree_v2`（`--drafter-path ./overlays/mtp_dual_d8` と併用）。 |

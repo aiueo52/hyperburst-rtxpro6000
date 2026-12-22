@@ -216,3 +216,49 @@ def host_scheduler(tmp_path_factory):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+@pytest.fixture(scope="session")
+def radix_engine(tmp_path_factory):
+    pybind_inc = _resolve_pybind11_inc()
+    if pybind_inc is None:
+        pytest.skip("pybind11 headers unavailable for C++ radix prefix-cache test")
+    out_dir = tmp_path_factory.mktemp("hbm5_host_radix")
+    so_path = out_dir / "_test_hbm5_radix.so"
+    cxx = os.environ.get("CXX", "g++")
+    py_inc = sysconfig.get_path("include")
+    core = MISTRAL5_ROOT / "csrc" / "runtime" / "core"
+    serving = MISTRAL5_ROOT / "csrc" / "runtime" / "serving"
+    radix_cpp = MISTRAL5_ROOT / "tests" / "radix_backend.cpp"
+    cmd = [
+        cxx,
+        "-std=c++20",
+        "-fPIC",
+        "-fvisibility=hidden",
+        "-pthread",
+        "-O2",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-DHBM5_RADIX_CPU_TESTS",
+        "-Dhbm5=hbm5_radix_test",
+        "-Dlibhyperburst_mistral5_sm120=_test_hbm5_radix",
+        f"-I{py_inc}",
+        f"-isystem{pybind_inc}",
+        f"-I{core}",
+        f"-I{serving}",
+        "-shared",
+        str(core / "radix.cpp"),
+        str(core / "prefill.cpp"),
+        str(serving / "scheduler.cpp"),
+        str(serving / "bindings.cpp"),
+        str(radix_cpp),
+        "-o",
+        str(so_path),
+    ]
+    subprocess.run(cmd, check=True)
+    spec = importlib.util.spec_from_file_location("_test_hbm5_radix", so_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod

@@ -16,7 +16,7 @@ namespace hbm5::native {
 struct Options {
     int capacity = 8;            // 1..64 live requests
     int page_count = 16384;      // total physical pages, 64 tokens each
-    int prefix_snapshots = 32;   // number of complete FP32+history checkpoints
+    int prefix_snapshots = 64;   // number of complete FP32+history checkpoints
     int prefill_chunk = 256;     // multiple of 64, <= 4096
     int rounds = 4;              // 1..16 on-device cycles per scheduler turn
     int tree_width = 1;          // 1 for linear depth-3 or 4..12
@@ -141,6 +141,7 @@ struct Delta {
     HistoryPolicy history_policy = HistoryPolicy::Off;
     HistoryCounts history{};
     int tree16_rounds=0,linear6_rounds=0,draft_stops=0;
+    bool out_of_pages=false;
 };
 
 using Stats = std::map<std::string,double>;

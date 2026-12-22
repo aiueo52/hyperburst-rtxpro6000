@@ -17,6 +17,9 @@ int bucket(int length) {
 int max_context(const Options& o) {
     return bucket(std::min(max_length,o.page_count*page));
 }
+int decode_step_tokens(const Options& o) {
+    return o.rounds*std::max(verify,tree_extent(o));
+}
 void copy_in(void* dst,const void* src,size_t n,cudaStream_t s) {
     check(cudaMemcpyAsync(dst,src,n,cudaMemcpyHostToDevice,s),"upload batch");
 }
@@ -28,6 +31,7 @@ struct Session {
     Request request;
     int emitted=0;
     int resume=0;
+    int mapped_pages=0;
     bool wide=false,thinking=false;
     // Short admissions keep all H2D sources alive through the prefill fence.
     Sequence seed{};
@@ -369,20 +373,25 @@ public:
     void admit(int slot,const Request& request) override {
         auto& job=jobs_.at(slot);
         if (!job.lease.pages.empty()) throw std::logic_error("slot already admitted");
+        const int horizon=std::min(max_length,options_.page_count*page);
+        if (request.prompt.empty() || int(request.prompt.size())>=horizon || request.max_new_tokens<1)
+            throw std::invalid_argument("request exceeds configured page budget");
         bool share=request.image_positions.empty();
         job.request=request;
-        radix_.open(job.lease,request.prompt,request.max_new_tokens,share);
+        job.request.max_new_tokens=std::min(request.max_new_tokens,horizon-int(request.prompt.size()));
+        const int initial_extra=std::min(job.request.max_new_tokens,decode_step_tokens(options_));
+        radix_.open(job.lease,job.request.prompt,initial_extra,share);
         auto& pages=job.lease.pages;
         auto& v=pool_.device;
         auto& s=job.seed;
-        s=Sequence{int(request.prompt.size()),request.max_new_tokens,request.eos_token,0,
-                   live_slot(options_,slot),request.temperature,request.top_p,request.min_p,request.seed,
-                   request.top_k,options_.draft_gamma};
+        s=Sequence{int(job.request.prompt.size()),job.request.max_new_tokens,job.request.eos_token,0,
+                   live_slot(options_,slot),job.request.temperature,job.request.top_p,job.request.min_p,job.request.seed,
+                   job.request.top_k,options_.draft_gamma};
         DrainOnError pending(stream_);
         int& thinking=job.thinking_flag;
         thinking=0;
         if (options_.span_hybrid) {
-            for (int id:request.prompt)
+            for (int id:job.request.prompt)
                 if (id==34 || id==35) thinking=id==34;
             job.thinking=thinking;
             copy_in(loop_.view.g4.thinking+slot,&thinking,sizeof(thinking),stream_);
@@ -390,20 +399,25 @@ public:
         auto& tree=loop_.view.tree;
         auto& ngrams=job.history_index;
         if (tree.history) {
-            if (request.prompt.size()+request.max_new_tokens>size_t(tree.horizon))
+            if (job.request.prompt.size()+job.request.max_new_tokens>size_t(tree.horizon))
                 throw std::invalid_argument("tree history exceeds page budget");
             const int entries=tree.policy!=HistoryPolicy::Off ? placement::entries:ngram_entries;
             ngrams.assign(entries,0);
             if (tree.policy!=HistoryPolicy::Off) {
                 for (int i=4;i<s.length;++i)
-                    placement::append(request.prompt.data(),ngrams.data(),i);
+                    placement::append(job.request.prompt.data(),ngrams.data(),i);
             } else {
-                for (int i=2;i<s.length;++i) index_token(request.prompt.data(),ngrams.data(),i);
+                for (int i=2;i<s.length;++i) index_token(job.request.prompt.data(),ngrams.data(),i);
             }
             copy_in(tree.history+slot*tree.horizon,job.request.prompt.data(),s.length*sizeof(int),stream_);
             copy_in(tree.index+slot*entries,ngrams.data(),ngrams.size()*sizeof(int),stream_);
         }
         copy_in(v.table+slot*page_columns,pages.data(),pages.size()*sizeof(int32_t),stream_);
+        if (job.mapped_pages>int(pages.size()))
+            check(cudaMemsetAsync(v.table+slot*page_columns+pages.size(),0xff,
+                                  (job.mapped_pages-int(pages.size()))*sizeof(int32_t),stream_),
+                  "clear stale page mappings");
+        job.mapped_pages=int(pages.size());
         copy_in(loop_.view.seq+slot,&s,sizeof(s),stream_);
         job.uploading=options_.precision=="hyper" && s.length<=64 && share;
         if(!job.uploading)stream_.wait();
@@ -412,14 +426,36 @@ public:
         if (slots.empty() || slots.size()>size_t(options_.capacity))
             throw std::logic_error("invalid active set");
         DrainOnError pending(stream_);
+        const uint64_t before_prefill=prefilled_;
         prefill(slots);
-        std::array<int,max_batch> ready{};
-        int n=0;
+        const bool prefill_progressed=(prefilled_!=before_prefill);
+        const int step_tokens=decode_step_tokens(options_);
+        std::array<int,max_batch> ready{},blocked{};
+        int n=0,n_blocked=0;
         for (size_t i=0;i<slots.size();++i) {
-            auto& job=jobs_[slots[i]];
-            if (job.lease.consumed==int(job.request.prompt.size())) ready[n++]=int(i);
+            const int slot=slots[i];
+            auto& job=jobs_[slot];
+            if (job.lease.consumed!=int(job.request.prompt.size())) continue;
+            const int current_len=int(job.request.prompt.size())+job.emitted;
+            const int target_len=std::min(int(job.request.prompt.size())+job.request.max_new_tokens,
+                                          current_len+step_tokens);
+            const int need_pages=(target_len+page-1)/page;
+            const size_t old_pages=job.lease.pages.size();
+            if (int(old_pages)<need_pages) {
+                if (!radix_.extend(job.lease,need_pages)) {
+                    blocked[n_blocked++]=int(i);
+                    continue;
+                }
+                copy_in(pool_.device.table+slot*page_columns+old_pages,
+                        job.lease.pages.data()+old_pages,
+                        (job.lease.pages.size()-old_pages)*sizeof(int32_t),stream_);
+                job.mapped_pages=std::max(job.mapped_pages,int(job.lease.pages.size()));
+            }
+            ready[n++]=int(i);
         }
         std::vector<Delta> out(slots.size());
+        if (n_blocked && !n && !prefill_progressed)
+            out[blocked[n_blocked-1]].out_of_pages=true;
         int limit=max_decoders(options_);
         for (int start=0;start<n;start+=limit)
             decode(slots,{ready.data()+start,size_t(std::min(n-start,limit))},out);
