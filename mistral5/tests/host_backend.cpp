@@ -133,6 +133,11 @@ public:
             ++releases;
         }
     }
+    int leased_pages(int slot) const noexcept override {
+        owned();
+        if (auto it = slots.find(slot); it != slots.end()) return it->second.pages;
+        return -1;
+    }
     Stats stats() const override {
         owned();
         if (stats_failure) throw std::runtime_error("stats failure");

@@ -6,13 +6,7 @@ namespace prefix {
 constexpr int keys=8,channels=32,logit_stride=16*64;
 static_assert(tile==64 && topk==2048 && split_width>=logit_stride);
 __device__ __forceinline__ int depth(Pages p,int row,int base) {
-    const int n=length(p,row);
-    if(n && (base<0 || n<=base || n-base>p.tokens ||
-         (p.sequence && p.sequence[row]!=p.sequence[0]))) {
-        atomicOr(p.errors,HBM5_DSA_BAD_ROW);
-        return 0;
-    }
-    return n;
+    return prefix_depth(p,row,base);
 }
 
 __device__ __forceinline__ float dot(const bf* q,const unsigned* a,int lane,bool tail) {
@@ -61,7 +55,7 @@ __device__ __forceinline__ float dot(const bf* q,const unsigned* a,int lane,bool
 template<int R,bool Selected=false>
 __global__ void __launch_bounds__(R*keys*4,2) qk(Pages p,const bf* query,float* logits,int stride,
                                                                const uint16_t* rank=nullptr) {
-    const int base=length(p,0)-1,first=blockIdx.y*keys,head=blockIdx.x;
+    const int base=length(p,0)-1,first=blockIdx.x*keys,head=blockIdx.y;
     if(base<0 || first>=base+R)return;
     const int t=threadIdx.x;
     __shared__ __align__(16) unsigned decoded[keys][130];
@@ -70,7 +64,7 @@ __global__ void __launch_bounds__(R*keys*4,2) qk(Pages p,const bf* query,float* 
     if(t<keys) {
         int j=first+t,ix=-1;
         if(j<base)ix=slot<false>(p,0,j);
-        else if(j-base<R && p.position[j-base]>=base)
+        else if(j-base<R && length(p,j-base)>base)
             ix=slot<false>(p,j-base,p.position[j-base]);
         phys[t]=ix;
         scale[t]=focus::scales<false>(p,ix);
@@ -151,7 +145,7 @@ __global__ void __launch_bounds__(32*R,2) pv(Pages p,const float* logits,float* 
         if(k<prefix)ix=slot<false>(p,0,start+k);
         if(prefix<64 && k>=64) {
             int node=k-64,position=p.position[node];
-            if(position>=start && position<start+64)
+            if(position>=start && position<start+64 && length(p,node)>0)
                 ix=slot<false>(p,node,position);
         }
         unsigned z=read_pair<false>(p.kv,ix,256+col+2*c,focus::scales<false>(p,ix));
@@ -250,7 +244,7 @@ template<int R>
 inline cudaError_t run(Pages p,const bf* q,bf* out,float* partial,cudaStream_t stream) {
     const int stride=splits(p.max_context);
     auto* logits=partial+R*stride*split_width;
-    qk<R><<<dim3(16,8*stride+(R+7)/8),R*keys*4,0,stream>>>(p,q,logits,stride);
+    qk<R><<<dim3(8*stride+(R+7)/8,16),R*keys*4,0,stream>>>(p,q,logits,stride);
     if(auto rc=cudaPeekAtLastError();rc!=cudaSuccess)return rc;
     const dim3 grid(16*(256/channels),stride);
     if(stride==1) {
@@ -265,7 +259,7 @@ inline cudaError_t run(Pages p,const bf* q,bf* out,float* partial,cudaStream_t s
         pv<R,false,false><<<grid,32*R,0,stream>>>(p,logits,partial,stride,out);
     }
     if(auto rc=cudaPeekAtLastError();rc!=cudaSuccess)return rc;
-    combine<<<dim3(16,R),256,0,stream>>>(p,partial,stride,out);
+    combine<true><<<dim3(16,R),256,0,stream>>>(p,partial,stride,out);
     return cudaPeekAtLastError();
 }
 } // namespace prefix

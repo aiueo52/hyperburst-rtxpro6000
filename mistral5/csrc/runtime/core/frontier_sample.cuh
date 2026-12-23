@@ -50,7 +50,7 @@ __global__ void verify_siblings(Cycle c,const __grid_constant__ g4::Frontier f) 
     double alpha=0.,mass=1.;
     __shared__ double partial[threads/32],local[threads],offset;
     __shared__ int selected;
-    const int attempts=f.hybrid && f.nodes>f.primary+1 ? (f.nodes==16?13:7):f.used;
+    const int attempts=f.used;
     // The eighth row after a short chain is history only, or inactive.
     // A sampled secondary is a fresh iid draw from this parent's q.
     for (int j=node+1;j<attempts;++j) {
@@ -58,8 +58,8 @@ __global__ void verify_siblings(Cycle c,const __grid_constant__ g4::Frontier f) 
             (c.g4.suffix[b]&(1u<<j))) continue;
         const int token=c.target.ids[base+j];
         const int col=draft_column(token,c.q.columns,c.q.inverse);
-        if (col<0 || col>=c.q.columns || c.q.ids[col]!=token || !(q[col]>0) ||
-            !(scale>0.) || !(mass>0.)) {
+        if (!(mass>0.)) return;
+        if (col<0 || col>=c.q.columns || c.q.ids[col]!=token || !(q[col]>0) || !(scale>0.)) {
             if (!tid) atomicOr(c.errors,ERR_SAMPLE);
             return;
         }
@@ -98,12 +98,16 @@ __global__ void verify_siblings(Cycle c,const __grid_constant__ g4::Frontier f) 
     if (!tid) {
         double value=0.;
         for (int k=0;k<threads;++k) value+=local[k];
-        offset=sample_u01(s.seed,pos,64,node,s.length)*value;
-        selected=interval(local,threads,offset);
-        if (selected<0) atomicOr(c.errors,ERR_SAMPLE);
+        if (value>0.) {
+            offset=sample_u01(s.seed,pos,64,node,s.length)*value;
+            selected=interval(local,threads,offset);
+            if (selected<0) atomicOr(c.errors,ERR_SAMPLE);
+        } else {
+            selected=-1;
+        }
     }
     __syncthreads();
-    if (tid!=selected) return;
+    if (selected<0 || tid!=selected) return;
     double u=offset;
     int last=-1;
     for (int token=tid*count;token<(tid+1)*count;++token) {
@@ -116,8 +120,7 @@ __global__ void verify_siblings(Cycle c,const __grid_constant__ g4::Frontier f) 
             if (u<0.) break;
         }
     }
-    if (last<0) atomicOr(c.errors,ERR_SAMPLE);
-    else target.draw=last;
+    if (last>=0) target.draw=last;
 }
 } // namespace
 cudaError_t frontier_reject(Cycle c,g4::Frontier f,cudaStream_t stream) {

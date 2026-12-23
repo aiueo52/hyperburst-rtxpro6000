@@ -27,6 +27,7 @@ struct Groups {
     int* counts;  // [512] expert lengths, followed by device tile count
     int* slots;   // [512,T] route indices into top-k (unique expert per token)
     int2* tiles;  // (expert, offset into slots[expert])
+    uint32_t* prefix = nullptr;
 };
 
 inline int group_bound(int rows) {
@@ -83,6 +84,7 @@ struct Layout {
             groups.counts = a.take<int>(experts + 3);
             groups.slots = a.take<int>(size_t(experts) * rows);
             groups.tiles = a.take<int2>(group_bound(rows));
+            groups.prefix = a.take<uint32_t>(experts);
         }
         shared_hidden = a.take<uint8_t>(size_t(rows)*hidden_dim);
         shared_scales = a.take<uint8_t>(size_t(rows)*(hidden_dim/32));
@@ -859,6 +861,7 @@ __global__ void short_expert_kernel(const Hbm5Expert* table,const int32_t* ids,G
     const int rank=warp/tiles,col=warp%tiles*cols;
     if (rank>=(rows==1 ? top:groups.counts[experts])) return;
     const int e=rows==1 ? ids[rank]:groups.tiles[rank].x;
+    if (e<0) return;
     const int count=rows==1 ? 1:groups.counts[e];
     if (count>(Pair ? 2:1)) return;
     const Hbm5Expert obj=table[e];
@@ -886,6 +889,7 @@ __global__ void ordered_expert_kernel(const Hbm5Expert* table,const int32_t* ids
     if (ix>=live) return;
     const int rank=Packed && decode ? live-1-ix:ix;
     const int2 task=rows==1 ? make_int2(ids[rank],1):groups.tiles[rank];
+    if (task.x<0) return;
     const int count=rows==1 ? 1:groups.counts[task.x];
     if (Packed && decode && count<=2) return;
     const int batch=min(8,live-(rank&~7));
@@ -1114,7 +1118,7 @@ __global__ void direct_w2_kernel(const Hbm5Expert* table,const int32_t* ids,Grou
     const int rank=task/tiles,col=task%tiles*16;
     if (rank>=(rows==1 ? top:groups.counts[experts])) return;
     const int2 group=rows==1 ? make_int2(ids[rank],0):groups.tiles[rank];
-    if (group.y) return;
+    if (group.x<0 || group.y) return;
     const int count=rows==1 ? 1:groups.counts[group.x];
     if (count>Max) return;
     const int* slots=rows==1 ? nullptr:groups.slots+size_t(group.x)*rows;
@@ -1373,6 +1377,7 @@ __global__ void expert_kernel(const Hbm5Expert* table,const int32_t* ids,Groups 
     Slot slot,other{-1,-1,-1};
     if (rows==1) {
         expert=ids[group];
+        if (expert<0) return;
         slot={int(group),(threadIdx.x&3)==0 ? int(group) : -1,-1};
     } else {
         const int2 task=groups.tiles[group];
@@ -4178,6 +4183,7 @@ __global__ void classify(const int32_t* ids,Groups groups,int rows,Plan info,int
     for (int route=tid;route<length*top;route+=experts) {
         const int global=start*top+route;
         const int expert=ids[global];
+        if (expert<0) continue;
         const int j=atomicAdd(&count[expert],1);
         groups.slots[expert*rows+start+j]=global;
         atomicMin(&first[expert],route);

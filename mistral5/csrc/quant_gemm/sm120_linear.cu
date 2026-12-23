@@ -89,8 +89,8 @@ __global__ void bands(Hbm5Mx8 x,Hbm5Mx8 weight,
     unsigned mask=p==g/2 ? 0xffu<<(8*(g&1)):0;
     const auto* d=weight.data+size_t(tile*16+g)*k+warp*8;
     const auto* w=reinterpret_cast<const unsigned*>(weight.scale+size_t(tile*16+g+8*(p&1))*count);
-    const auto* b=x.data+row*k+warp*8;
-    const auto* sx=reinterpret_cast<const unsigned*>(x.scale+row*count);
+    const auto* b=x.data+size_t(row)*k+warp*8;
+    const auto* sx=reinterpret_cast<const unsigned*>(x.scale+size_t(row)*count);
     float4 acc[Width==32?4/Split:1]={};
     #pragma unroll Iter
     for(int j=0;j<count/4;++j) {
@@ -114,7 +114,7 @@ __global__ void bands(Hbm5Mx8 x,Hbm5Mx8 weight,
         }
         mx_append(acc[0],other);
         auto v=mx8_fold(acc[0]);
-        if (!p) {out[row*n+tile*16+g]=bf16(v.x); out[row*n+tile*16+g+8]=bf16(v.y);}
+        if (!p) {out[size_t(row)*n+tile*16+g]=bf16(v.x); out[size_t(row)*n+tile*16+g+8]=bf16(v.y);}
     }
 }
 
@@ -266,7 +266,7 @@ cudaError_t linear(const void* x, const uint8_t* sx, const void* w, const uint8_
                 Hbm5Mx8{static_cast<const uint8_t*>(w),sw},y,sy,rows,n,k,logical,stream);
     }
     const int chunk=mx_chunk_blocks(logical,n,k);
-    const bool split=(Mx && !F32) ? (logical<=16 && k>=768):(tiles<1024 && k>=768);
+    const bool split=(Mx && (decode_order || !F32)) ? (logical<=16 && k>=768):(tiles<1024 && k>=768);
     if (split) {
         linear_kernel<8,Mx,F32,Activation><<<tile_blocks<8>(tiles),tile_threads<8>(),0,stream>>>(
             x, sx, w, sw, y, sy, rows, n, k, chunk);
@@ -317,7 +317,9 @@ template<bool Prepared,bool D2=false>
 cudaError_t fp8_linear(const void* x,const Hbm5Fp8W* w,void* y,int rows,int n,int k,
                        int f32,cudaStream_t stream) {
     if (!x || !w || !w->data || !w->scale || !y || !shape(rows,k,32) || !shape(rows,n)
-        || unsigned(f32)>1 || (reinterpret_cast<uintptr_t>(x)&(Prepared ? 15 : 7)))
+        || unsigned(f32)>1 || (reinterpret_cast<uintptr_t>(x)&(Prepared ? 15 : 7))
+        || (reinterpret_cast<uintptr_t>(w->data)&15) || (reinterpret_cast<uintptr_t>(w->scale)&3)
+        || (reinterpret_cast<uintptr_t>(y)&(f32 ? 3 : 1)))
         return cudaErrorInvalidValue;
     const size_t tiles=size_t((rows+7)/8)*((n+15)/16);
     const unsigned blocks=unsigned((tiles+3)/4);
@@ -357,7 +359,10 @@ extern "C" cudaError_t hbm5_bf16_linear(const void* x, const void* w, void* y,
                                        cudaStream_t stream) {
     using namespace hbm5;
     if (!x || !w || !y || !shape(rows, k, 16) || !shape(rows, n)
-        || unsigned(output_f32) > 1) return cudaErrorInvalidValue;
+        || unsigned(output_f32) > 1
+        || ((reinterpret_cast<uintptr_t>(x) | reinterpret_cast<uintptr_t>(w)) & 15)
+        || (reinterpret_cast<uintptr_t>(y) & (output_f32 ? 3 : 1)))
+        return cudaErrorInvalidValue;
     if (output_f32)
         return linear<false,true>(x, nullptr, w, nullptr, y, nullptr, rows, n, k, stream);
     return linear<false,false>(x, nullptr, w, nullptr, y, nullptr, rows, n, k, stream);
@@ -374,9 +379,13 @@ extern "C" cudaError_t hbm5_mxfp8_linear_ordered(const Hbm5Mx8* x, const Hbm5Mx8
     if (unsigned(decode_order)>1) return cudaErrorInvalidValue;
     using namespace hbm5;
     if (!x || !w || !y || !valid(*x) || !valid(*w) || !shape(rows, k, 32)
-        || !shape(rows, n) || unsigned(output_f32) > 1) return cudaErrorInvalidValue;
+        || !shape(rows, n) || unsigned(output_f32) > 1
+        || ((reinterpret_cast<uintptr_t>(x->data) | reinterpret_cast<uintptr_t>(w->data)) & 15)
+        || ((reinterpret_cast<uintptr_t>(x->scale) | reinterpret_cast<uintptr_t>(w->scale)) & 3)
+        || (reinterpret_cast<uintptr_t>(y) & (output_f32 ? 3 : 1)))
+        return cudaErrorInvalidValue;
     if (output_f32)
-        return linear<true,true>(x->data, x->scale, w->data, w->scale, y, nullptr, rows, n, k, stream);
+        return linear<true,true>(x->data, x->scale, w->data, w->scale, y, nullptr, rows, n, k, stream, decode_order);
     return linear<true,false>(x->data, x->scale, w->data, w->scale, y, nullptr, rows, n, k, stream,decode_order);
 }
 
@@ -478,8 +487,8 @@ extern "C" cudaError_t hbm5_dsa_qkv_tiled(Hbm5Mx8 x,Hbm5Mx8 q,Hbm5Mx8 k,Hbm5Mx8 
 extern "C" cudaError_t hbm5_mxfp8_linear_tiled(const Hbm5Mx8* x,const Hbm5Mx8* w,void* y,
                                       int m,int n,int k,int f32,cudaStream_t s,int decode) {
     using namespace hbm5::tiles;
-    if (decode!=1 || f32 || m<1 || m>4096 || !x || !w || !y || !address_ok(*x) ||
-        !address_ok(*w) || !supported(n,k)) return cudaErrorInvalidValue;
+    if (decode!=1 || f32 || m<1 || m>4096 || !x || !w || !y || (uintptr_t(y)&1) ||
+        !address_ok(*x) || !address_ok(*w) || !supported(n,k)) return cudaErrorInvalidValue;
     if (k==3072 && n<=512) return project<3072,32,false>(*x,*w,y,nullptr,m,n,s);
     if (k==3072) return project<3072,16,false>(*x,*w,y,nullptr,m,n,s);
     if (k==4096 && m>=64 && m<=256)
@@ -491,8 +500,8 @@ extern "C" cudaError_t hbm5_mxfp8_linear_tiled(const Hbm5Mx8* x,const Hbm5Mx8* w
 extern "C" cudaError_t hbm5_dense_ffn_tiled(const Hbm5Mx8* x,const Hbm5FeedForward* w,void* y,
                          int m,int h,void* scratch,size_t bytes,cudaStream_t s,int decode) {
     using namespace hbm5::tiles;
-    if (decode!=1 || m<1 || m>4096 || h!=12288 || !x || !w || !y || !address_ok(*x) ||
-        !address_ok(w->w1) || !address_ok(w->w2) ||
+    if (decode!=1 || m<1 || m>4096 || h!=12288 || !x || !w || !y || (uintptr_t(y)&1) ||
+        !address_ok(*x) || !address_ok(w->w1) || !address_ok(w->w2) ||
         !hbm5::valid_workspace(scratch,bytes,hbm5_ffn_workspace_bytes(m,h))) return cudaErrorInvalidValue;
     auto* data=static_cast<uint8_t*>(scratch);
     auto* scale=data+size_t(m)*h;
@@ -770,9 +779,11 @@ __global__ void dense8(Hbm5Mx8 x,Hbm5Mx8 w,void* y,uint8_t* scale,int rows) {
 }
 cudaError_t p8_dense(Hbm5Mx8 x,Hbm5FeedForward w,void* y,int rows,void* tmp,size_t bytes,cudaStream_t s) {
     using namespace hbm5::compact4;
-    if(rows<1 || rows>64 || bytes<size_t(rows)*12288/32*33)return cudaErrorInvalidValue;
+    if(rows<1 || rows>64 || !y || (uintptr_t(y)&1) || !hbm5::tiles::address_ok(x) ||
+       !hbm5::tiles::address_ok(w.w1) || !hbm5::tiles::address_ok(w.w2) ||
+       !hbm5::valid_workspace(tmp,bytes,size_t(rows)*12288/32*33))return cudaErrorInvalidValue;
     auto* a=static_cast<uint8_t*>(tmp);
-    auto* b=a+rows*12288;
+    auto* b=a+size_t(rows)*12288;
     dense8<true><<<dim3(384,(rows+7)/8),256,0,s>>>(x,w.w1,a,b,rows);
     if(auto e=cudaGetLastError();e!=cudaSuccess)return e;
     dense8<false><<<dim3(192,(rows+7)/8),256,0,s>>>({a,b},w.w2,y,nullptr,rows);
@@ -787,6 +798,9 @@ __global__ void verify_output(Hbm5Mx8 x,Hbm5Mx8 w,void* y,int rows) {
 }
 cudaError_t p9_project(Hbm5Mx8 x,Hbm5Mx8 w,void* y,int rows,int k,cudaStream_t s) {
     using namespace hbm5::compact4;
+    if(rows<1 || rows>hbm5::max_rows || !y || (uintptr_t(y)&1) ||
+       !hbm5::tiles::address_ok(x) || !hbm5::tiles::address_ok(w))
+        return cudaErrorInvalidValue;
     int grid=192*((rows+7)/8);
     if(k==4096)verify_output<4096><<<grid,256,0,s>>>(x,w,y,rows);
     else if(k==6144)verify_output<6144><<<grid,256,0,s>>>(x,w,y,rows);

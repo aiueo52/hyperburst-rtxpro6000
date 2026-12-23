@@ -65,6 +65,10 @@ PYBIND11_MODULE(libhyperburst_mistral5_sm120, m) {
                          int root, std::optional<int> spec_k_opt, std::optional<float> mass_opt, std::optional<float> tau_opt, int steps, int tail,
                          const std::string& overlay, const std::string& reuse,
                          std::optional<int> early_opt,int early_spec,std::optional<float> beta_opt,std::optional<int> planes_opt,int min_depth,std::optional<int> l2_mib_opt,std::optional<float> think_gap) {
+            if (drafter_overlay.find('\0')!=std::string::npos ||
+                drafter_path.find('\0')!=std::string::npos ||
+                overlay.find('\0')!=std::string::npos)
+                throw std::invalid_argument("overlay path must not contain NUL bytes");
             if (!verifier.empty() && !spec_mode.empty() && spec_mode!="linear3" && verifier!=spec_mode)
                 throw std::invalid_argument("conflicting verifier and spec_mode");
             std::string spec=verifier.empty()?spec_mode:verifier;
@@ -81,6 +85,7 @@ PYBIND11_MODULE(libhyperburst_mistral5_sm120, m) {
                     throw std::invalid_argument("conflicting drafter modes");
                 choice=drafter_overlay;
             }
+            py::gil_scoped_release release;
             if (choice=="auto") choice=path.empty()?"stock":
                 std::filesystem::exists(std::filesystem::path(path)/"m5_d8_step_adapters.safetensors")?"d8":"d6";
             int mode=select(choice);
@@ -118,7 +123,6 @@ PYBIND11_MODULE(libhyperburst_mistral5_sm120, m) {
             float gap=draft_min_gap.value_or(fallback);
             if (!hybrid && drafter_topology!="dp" && drafter_topology!="chain")
                 throw std::invalid_argument("drafter_topology must be chain, dp, dp_hybrid or span_hybrid");
-            py::gil_scoped_release release;
             return std::make_unique<Scheduler>(
                 Options{capacity, page_count, prefix_snapshots, prefill_chunk, rounds, tree_width,
                         trace_verification,precision,spec,draft_shortlist,parse_history(history_policy),

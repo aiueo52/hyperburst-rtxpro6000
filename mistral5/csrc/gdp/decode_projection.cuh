@@ -134,12 +134,12 @@ __device__ __forceinline__ void ordered_gate(Input a,int t,int c) {
         float v=f32(a.db[c*D+k]);
         #pragma unroll
         for (int j=0;j<Rows;++j)
-            acc[j]=__fmaf_rn(v,f32(as_bf(a.reader.normed)[min(a.n-1,t+j)*D+k]),acc[j]);
+            acc[j]=__fmaf_rn(v,f32(as_bf(a.reader.normed)[size_t(min(a.n-1,t+j))*D+k]),acc[j]);
     }
     #pragma unroll
     for (int j=0;j<Rows;++j) {
         const float v=warp_sum(acc[j]);
-        if (!lane && t+j<a.n) a.logits[(t+j)*Gates+c]=bf16(v);
+        if (!lane && t+j<a.n) a.logits[size_t(t+j)*Gates+c]=bf16(v);
     }
 }
 

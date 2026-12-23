@@ -41,7 +41,9 @@ __device__ __forceinline__ unsigned ue8m0(float amax) {
     return min(254u, exp + ((frac != 0) && (exp != 0 || frac > 0x400000u)));
 }
 __device__ __forceinline__ float inv_ue8m0(unsigned e) {
-    return e == 0 ? 0.0f : __uint_as_float((254u - e) << 23);
+    if (e == 0) return 0.0f;
+    if (e >= 254u) return __uint_as_float(0x00400000u);
+    return __uint_as_float((254u - e) << 23);
 }
 __device__ __forceinline__ uint16_t e4m3x2(float lo, float hi) {
     return __nv_cvt_float2_to_fp8x2(make_float2(lo, hi), __NV_SATFINITE, __NV_E4M3);

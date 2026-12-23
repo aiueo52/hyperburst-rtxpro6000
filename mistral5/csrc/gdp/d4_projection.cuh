@@ -102,9 +102,9 @@ __device__ __forceinline__ float2 stripes(Params a,int col,int t) {
             auto* tail=a.l4.meta+index*16;
             #pragma unroll
             for (int i=0;i<Rows;++i) {
-                auto* row=a.x+(t+i)*Width+j*32;
+                auto* row=a.x+size_t(t+i)*Width+j*32;
                 uint2 codes{};
-                if constexpr (Width==D) codes=a.codes[(t+i)*(D/4)+j*8+((threadIdx.x&31)>>2)];
+                if constexpr (Width==D) codes=a.codes[size_t(t+i)*(D/4)+j*8+((threadIdx.x&31)>>2)];
                 mx_append(acc[i][0],l4_stripe<0,Width==D>(w,tail,row,codes));
                 mx_append(acc[i][1],l4_stripe<1,Width==D>(w,tail,row,codes));
                 mx_append(acc[i][Half ? 0:2],l4_stripe<2,Width==D>(w,tail,row,codes));
@@ -132,7 +132,7 @@ __device__ __forceinline__ float2 segment(Params a,int col,int t,KPlan plan) {
         auto* tail=a.l4.meta+index*16;
         auto* row=a.x+size_t(t)*Width+j*32;
         uint2 codes{};
-        if constexpr (Width==D) codes=a.codes[t*(D/4)+j*8+((threadIdx.x&31)>>2)];
+        if constexpr (Width==D) codes=a.codes[size_t(t)*(D/4)+j*8+((threadIdx.x&31)>>2)];
         float4 d0=l4_stripe<0,Width==D>(w,tail,row,codes), d1=l4_stripe<1,Width==D>(w,tail,row,codes);
         float4 d2=l4_stripe<2,Width==D>(w,tail,row,codes), d3=l4_stripe<3,Width==D>(w,tail,row,codes);
         const int p=(threadIdx.x&3)*2;

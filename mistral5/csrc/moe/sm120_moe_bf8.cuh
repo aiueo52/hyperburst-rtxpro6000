@@ -27,7 +27,7 @@ __device__ __forceinline__ void project(float4 (&acc)[Pack][2],const bf* x,const
         #pragma unroll
         for(int q=0;q<Pack;++q)if(Pack==1 || q<valid) {
             const int row=min(first+8*q+g,rows-1);
-            const auto* b=reinterpret_cast<const unsigned*>(x+row*K+j+2*p);
+            const auto* b=reinterpret_cast<const unsigned*>(x+size_t(row)*K+j+2*p);
             #pragma unroll
             for(int f=0;f<Count;++f) {
                 auto& v=acc[q][f];

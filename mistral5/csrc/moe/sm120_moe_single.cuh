@@ -60,12 +60,12 @@ __device__ __forceinline__ void gate(Front a,int t,int col) {
         const float w=a.gate[col*width+j];
         #pragma unroll
         for(int r=0;r<8;++r)
-            v[r]=fmaf(w,f32(a.x[min(t+r,a.rows-1)*width+j]),v[r]);
+            v[r]=fmaf(w,f32(a.x[size_t(min(t+r,a.rows-1))*width+j]),v[r]);
     }
     #pragma unroll
     for(int r=0;r<8;++r) {
         const float x=warp_sum(v[r]);
-        if(!lane && t+r<a.rows)a.logits[(t+r)*experts+col]=x;
+        if(!lane && t+r<a.rows)a.logits[size_t(t+r)*experts+col]=x;
     }
 }
 

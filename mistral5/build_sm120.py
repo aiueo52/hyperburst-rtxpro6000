@@ -75,13 +75,51 @@ def detect_cuda_home() -> Path:
     if nvcc_in_path:
         candidates.append(Path(nvcc_in_path).resolve().parents[1])
     candidates.append(Path("/usr/local/cuda"))
+    seen: set[Path] = set()
+    last_error: RuntimeError | None = None
     for c in candidates:
+        resolved = c.resolve() if c.exists() else c
+        if resolved in seen:
+            continue
+        seen.add(resolved)
         nvcc = c / "bin" / "nvcc"
         if nvcc.is_file() and os.access(nvcc, os.X_OK):
-            return c
+            try:
+                verify_nvcc_sm120a(c)
+                return c
+            except RuntimeError as exc:
+                last_error = exc
+                print(f"[hyperburst-mistral5] Skipping CUDA candidate {c}: {exc}", file=sys.stderr, flush=True)
+    if last_error is not None:
+        raise last_error
     raise RuntimeError(
         "CUDA toolkit not found. Install CUDA 13.0+ and set CUDA_HOME or add nvcc to PATH."
     )
+
+
+def resolve_cuda_paths(cuda_home: Path) -> tuple[Path, Path]:
+    inc_candidates = (
+        cuda_home / "include",
+        cuda_home / "targets" / "x86_64-linux" / "include",
+    )
+    cuda_inc = next((p for p in inc_candidates if (p / "cuda_runtime_api.h").is_file()), None)
+    if cuda_inc is None:
+        raise RuntimeError(
+            f"cuda_runtime_api.h not found under {cuda_home / 'include'} or "
+            f"{cuda_home / 'targets' / 'x86_64-linux' / 'include'}"
+        )
+    lib_candidates = (
+        cuda_home / "lib64",
+        cuda_home / "lib",
+        cuda_home / "targets" / "x86_64-linux" / "lib",
+    )
+    cuda_lib = next((p for p in lib_candidates if (p / "libcudart.so").exists()), None)
+    if cuda_lib is None:
+        raise RuntimeError(
+            f"libcudart.so not found under {cuda_home / 'lib64'}, "
+            f"{cuda_home / 'lib'}, or {cuda_home / 'targets' / 'x86_64-linux' / 'lib'}"
+        )
+    return cuda_inc, cuda_lib
 
 
 def verify_nvcc_sm120a(cuda_home: Path) -> str:
@@ -166,11 +204,12 @@ def verify_sass_report(report: dict) -> None:
 
 
 def main() -> int:
+    ext_suffix = sysconfig.get_config_var("EXT_SUFFIX") or ".so"
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument(
         "--jobs",
         type=int,
-        default=int(os.environ.get("MAX_JOBS", "4")),
+        default=int(os.environ.get("MAX_JOBS") or "4"),
         help="Parallel compilation jobs (default: MAX_JOBS or 4).",
     )
     ap.add_argument(
@@ -182,8 +221,8 @@ def main() -> int:
     ap.add_argument(
         "--output",
         type=Path,
-        default=ROOT / "python" / "libhyperburst_mistral5_sm120.so",
-        help="Output shared library path (default: ./python/libhyperburst_mistral5_sm120.so).",
+        default=ROOT / "python" / f"libhyperburst_mistral5_sm120{ext_suffix}",
+        help=f"Output shared library path (default: ./python/libhyperburst_mistral5_sm120{ext_suffix}).",
     )
     ap.add_argument(
         "--verify-sass",
@@ -196,15 +235,24 @@ def main() -> int:
         ap.error("--jobs must be >= 1")
 
     start = time.monotonic()
+    cxx_raw = os.environ.get("CXX") or "g++"
+    cxx_cmd = shlex.split(cxx_raw)
+    if not cxx_cmd or shutil.which(cxx_cmd[0]) is None:
+        raise RuntimeError(f"C++ compiler not found: {cxx_raw!r}")
+    for tool in ("readelf", "nm"):
+        if shutil.which(tool) is None:
+            raise RuntimeError(f"Required binutils tool `{tool}` not found in PATH (install binutils)")
+    py_inc = Path(sysconfig.get_path("include"))
+    if not (py_inc / "Python.h").is_file():
+        raise RuntimeError(f"Python development headers (Python.h) not found under {py_inc} (install python3-dev)")
+
     cuda_home = detect_cuda_home()
     compiler_version = verify_nvcc_sm120a(cuda_home)
     pybind_inc = resolve_pybind11_include()
     json_inc = resolve_json_include()
-    py_inc = Path(sysconfig.get_path("include"))
-    cuda_lib = cuda_home / "lib64" if (cuda_home / "lib64" / "libcudart.so").exists() else cuda_home / "lib"
+    cuda_inc, cuda_lib = resolve_cuda_paths(cuda_home)
     nvcc = cuda_home / "bin" / "nvcc"
     cuobjdump = cuda_home / "bin" / "cuobjdump"
-    cxx = os.environ.get("CXX", "g++")
 
     build_dir = args.build_dir.resolve()
     output_so = args.output.resolve()
@@ -229,7 +277,7 @@ def main() -> int:
         "-fvisibility=hidden",
         "-DHBM5_DIAGNOSTICS",
         "-I",
-        str(cuda_home / "include"),
+        str(cuda_inc),
         "-isystem",
         str(pybind_inc),
         "-isystem",
@@ -246,9 +294,12 @@ def main() -> int:
         "-Xptxas=-v,-warn-spills",
         "-lineinfo",
     ]
+    if os.environ.get("CXX") and len(cxx_cmd) == 1:
+        nvcc_flags.extend(["-ccbin", cxx_cmd[0]])
     link_libs = [
         f"-L{cuda_lib}",
         f"-Wl,-rpath,{cuda_lib}",
+        *( [f"-L{cuda_lib / 'stubs'}"] if (cuda_lib / "stubs" / "libcuda.so").is_file() else [] ),
         "-lcudart",
         "-lcuda",
     ]
@@ -268,7 +319,7 @@ def main() -> int:
                 if rel_src != Path("csrc/gdp/layer.cpp")
                 else [f for f in host_flags if f != "-fvisibility=hidden"]
             )
-            cmd = [cxx, *flags, "-MMD", "-MF", str(dep), "-c", str(rel_src), "-o", str(tmp)]
+            cmd = [*cxx_cmd, *flags, "-MMD", "-MF", str(dep), "-c", str(rel_src), "-o", str(tmp)]
         out = run_cmd(cmd, cwd=ROOT, log=log)
         if is_cu:
             if "0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads" not in out or re.search(
@@ -294,7 +345,7 @@ def main() -> int:
 
     objects = [r["object"] for r in records]
     staging_so = build_dir / "libhyperburst_mistral5_sm120.staging.so"
-    run_cmd([cxx, "-shared", "-pthread", *objects, *link_libs, "-o", str(staging_so)], cwd=ROOT, log=build_dir / "link.log")
+    run_cmd([*cxx_cmd, "-shared", "-pthread", *objects, *link_libs, "-o", str(staging_so)], cwd=ROOT, log=build_dir / "link.log")
 
     dynamic = run_cmd(["readelf", "-d", str(staging_so)], cwd=ROOT)
     exports = run_cmd(["nm", "-D", str(staging_so)], cwd=ROOT)

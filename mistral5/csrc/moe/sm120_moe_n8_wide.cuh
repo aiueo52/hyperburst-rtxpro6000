@@ -25,7 +25,7 @@ __device__ __forceinline__ void fold(Hbm5Expert e,const int* slots,int count,
             const auto lo=unpack_w4<0,k>(a),hi=unpack_w4<1,k>(a);
             #pragma unroll
             for(int h=0;h<Frags;++h) {
-                const int q=s[h].in*(k/64)+j;
+                const size_t q=size_t(s[h].in)*(k/64)+j;
                 const auto v=reinterpret_cast<const uint4*>(x.data)[q*4+p];
                 const unsigned sf=reinterpret_cast<const uint16_t*>(x.scale)[q];
                 mx_product<true>(chains[h][2*parity],lo,{v.x,v.y,sf});
@@ -59,7 +59,7 @@ __global__ void __launch_bounds__(128,2) direct(const Hbm5Expert* table,Groups g
         const int idx=groups.tiles[rank].x,n=groups.counts[idx];
         if(!sorted && (Frags==1 ? n>8:n<=8))continue;
         const int slab=(c%packs)*4+warp;
-        fold<Frags,false>(table[idx],groups.slots+idx*rows,n,slab,x,out,
+        fold<Frags,false>(table[idx],groups.slots+size_t(idx)*rows,n,slab,x,out,
                           presence+rank*(hidden_dim/32),nullptr,nullptr);
     }
 }
@@ -75,7 +75,7 @@ __global__ void __launch_bounds__(128,2) grouped(const Hbm5Expert* table,Groups 
     for(int job=blockIdx.x;job<end;job+=gridDim.x) {
         const int rank=job/slabs,slab=job%slabs;
         const int idx=groups.tiles[rank].x,n=groups.counts[idx];
-        const auto* slots=groups.slots+idx*rows;
+        const auto* slots=groups.slots+size_t(idx)*rows;
         const auto e=table[idx];
         stage_columns(e,slab,data);
         scales[threadIdx.x]=stream_w4(e.s2+(slab*meta+threadIdx.x)*16);

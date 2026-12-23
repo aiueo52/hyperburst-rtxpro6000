@@ -487,7 +487,7 @@ __global__ void truncate_k(Plan p) {
     int row=blockIdx.x,t=threadIdx.x;
     if (p.work.compact && p.work.compact_rows && p.work.compact_rows[row].mode!=2) return;
     const auto& s=p.state(row);
-    if (!s.top_k || s.top_k>=p.dist.columns || s.temperature==0) return;
+    if (s.top_k<=0 || s.top_k>=p.dist.columns || s.temperature==0) return;
     __shared__ int hist[256],need;
     __shared__ uint64_t prefix;
     if (!t) {need=s.top_k;prefix=0;}
@@ -666,13 +666,15 @@ __global__ void residual(Plan p) {
 }
 
 __global__ void categorical(Plan p) {
-    __shared__ double local[threads], offset;
+    __shared__ double local[threads], partial[threads/32], chunk_totals[sample_tiles], offset;
     __shared__ int chunk, lane;
+    __shared__ bool fallback;
     int i=blockIdx.x,t=threadIdx.x;
     auto& s=p.state(i);
     Sample& d=p.dist.rows[i];
     if (s.temperature==0 || d.accepted) return;
     if (!t) {
+        fallback=false;
         double total=0;
         const double* parts=p.chunks(i);
         for (int j=0;j<p.tiles();++j) total+=parts[j];
@@ -682,14 +684,40 @@ __global__ void categorical(Plan p) {
         if (p.rank_count) domain=16+int(blockIdx.y);
         offset=sample_u01(s.seed,pos,domain,p.branch(i),p.run.tree_position ? s.length : 0)*total;
         chunk=interval(parts,p.tiles(),offset);
-        if (chunk<0) atomicOr(p.run.errors,ERR_SAMPLE);
+        if (chunk<0) {
+            if (p.rejection(i) && !p.rank_count) fallback=true;
+            else atomicOr(p.run.errors,ERR_SAMPLE);
+        }
     }
     __syncthreads();
-    if (chunk<0) return;
+    if (chunk<0) {
+        if (!fallback) return;
+        const float* w=p.weights(i);
+        for (int c_idx=0;c_idx<p.tiles();++c_idx) {
+            double c_local=0.;
+            const int c_base=c_idx*tile+t;
+            #pragma unroll
+            for (int k=0;k<lane_items;++k) c_local+=double(w[c_base+k*threads]);
+            const double c_sum=sum(c_local,partial);
+            if (!t) chunk_totals[c_idx]=c_sum;
+            __syncthreads();
+        }
+        if (!t) {
+            double total=0.;
+            for (int j=0;j<p.tiles();++j) total+=chunk_totals[j];
+            offset=sample_u01(s.seed,p.absolute_next(i),4,p.branch(i),
+                              p.run.tree_position ? s.length : 0)*total;
+            chunk=interval(chunk_totals,p.tiles(),offset);
+            if (chunk<0) atomicOr(p.run.errors,ERR_SAMPLE);
+        }
+        __syncthreads();
+        if (chunk<0) return;
+    }
     const int begin=chunk*tile+t*lane_items;
     double here=0;
     #pragma unroll
-    for (int k=0;k<lane_items;++k) here+=p.mass(i,begin+k);
+    for (int k=0;k<lane_items;++k)
+        here+=fallback ? double(p.weights(i)[begin+k]) : p.mass(i,begin+k);
     local[t]=here;
     __syncthreads();
     if (!t) {
@@ -702,7 +730,7 @@ __global__ void categorical(Plan p) {
         int sample=-1;
         #pragma unroll
         for (int k=0;k<lane_items;++k) {
-            double m=p.mass(i,begin+k);
+            double m=fallback ? double(p.weights(i)[begin+k]) : p.mass(i,begin+k);
             if (!(m>0)) continue;
             sample=begin+k;
             if (z<m) break;

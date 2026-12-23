@@ -15,8 +15,8 @@ __global__ void seed_token(Cycle c,const int* slots,int rows) {
     const int slot=slots[r];
     auto& seq=c.seq[slot];
     seq.pending=c.p.rows[r].draw;
-    if (rows==1 && c.g4.use_think_step)
-        *c.g4.use_think_step=c.g4.thinking[slot] || seq.pending==34;
+    if (c.g4.use_think_step)
+        c.g4.use_think_step[r]=c.g4.thinking[slot] || seq.pending==34;
     c.draft.ids[r]=seq.pending;
     c.draft.seq[r]=slot;
     c.draft.position[r]=seq.length-1;

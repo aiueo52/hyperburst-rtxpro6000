@@ -13,7 +13,7 @@ Its flagship **`hyperloop` (`--mode hyperloop`)** configuration pairs a distille
 
 ## Requirements
 
-- **GPU**: 1× NVIDIA RTX PRO 6000 Blackwell (96 GB GDDR7, `SM120a` / compute capability `12.0`; engine residency is ~`65.5–70.3 GiB` depending on page budget and edition; minimum VRAM check defaults to `80 GiB`, overrideable via `HBM5_MIN_VRAM_GB`).
+- **GPU**: 1× NVIDIA RTX PRO 6000 Blackwell (96 GB GDDR7, `SM120a` / compute capability `12.0`; single-GPU residency is ~`65.5–70.3 GiB` depending on page budget and edition with no multi-GPU sharding or CPU offload; minimum VRAM check defaults to `80 GiB`, overrideable via `HBM5_MIN_VRAM_GB` only if free single-GPU VRAM covers residency).
 - **CUDA Toolkit**: CUDA 13.0+ with `sm_120a` support in `nvcc` and `cuobjdump` (validated on CUDA 13.0.88).
 - **C++ Toolchain & Headers**: GCC/G++ with C++20 support, OpenSSL 3 (`libcrypto.so.3` / `libssl-dev` for overlay SHA-256 verification), `pybind11`, and `nlohmann/json.hpp`:
   ```bash
@@ -21,7 +21,7 @@ Its flagship **`hyperloop` (`--mode hyperloop`)** configuration pairs a distille
   sudo apt install nlohmann-json3-dev pybind11-dev libssl-dev
   ```
   Custom header paths can also be supplied via `HBM5_PYBIND11_INCLUDE` and `HBM5_JSON_INCLUDE`.
-- **Python**: Python 3.11–3.13 (validated on Python 3.12 with `mistral-common 2.0.0rc1`) with `huggingface_hub[cli]`, `mistral-common>=1.13.1`, `pillow`, `safetensors`, `numpy`, and `torch` (CPU PyTorch is used only when the optional Pixtral vision tower encodes inline images).
+- **Python**: Python 3.11–3.13 (validated on Python 3.12 with `mistral-common 2.0.0rc1`) with `huggingface_hub[cli]`, `mistral-common>=1.13.1`, `pillow`, `safetensors`, `numpy`, and `torch>=2.4` + `pytest` (CPU PyTorch is used only when the optional Pixtral vision tower encodes inline images or runs offline vision tests).
 
 ---
 
@@ -33,8 +33,10 @@ Its flagship **`hyperloop` (`--mode hyperloop`)** configuration pairs a distille
 git clone https://github.com/aiueo52/hyperburst-rtxpro6000.git
 cd hyperburst-rtxpro6000/mistral5
 
-# Install Python CLI & runtime dependencies
-python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy torch
+# Install Python CLI & runtime dependencies (use CPU PyTorch for text/vision tests without pulling extra CUDA wheels)
+python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy pytest
+python3 -m pip install -U "torch>=2.4" --index-url https://download.pytorch.org/whl/cpu
+python3 -m pip install -e . --no-build-isolation --no-deps  # optional editable package install
 
 # Download base checkpoint (~63.3 GB)
 hf download mistralai/NemoChonk-Nano-95B-A7B-Preview --local-dir /path/to/NemoChonk-Nano-95B-A7B-Preview
@@ -126,7 +128,7 @@ Public 5-suite Frontier benchmarks (`1,334/1,334` completed trials, `0` errors) 
 | `--prefix-snapshots N` | `64` | Number of full FP32 GDP + DSA radix-cache prefix checkpoints (`0..8192`). |
 | `--hyper-l2-mib N` | `64` (`hyper` / `hyperloop`) | CUDA L2 persisting cache hint window (`1..80` MiB) for `--precision hyper` / `--mode hyperloop`. |
 | `--verifier {linear3,linear6,linear8,tree8,tree16}` | `tree8` (`D8`) / `linear3` (stock) | Speculative verification schedule (`tree8` / `tree16` shared trees up to 4 active clients, auto-fallback to `linear3` at higher concurrency). |
-| `--drafter-overlay DIR` | auto `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | Explicit drafter overlay directory or `stock` / `d6` / `litetree_v2` (with `--drafter-path ./overlays/mtp_dual_d8`). |
+| `--drafter-overlay DIR` | auto `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | Explicit drafter overlay directory (e.g. `./overlays/mtp_dual_d8`), OR a mode name (`stock`, `d6`, `litetree`, `d8`, `litetree_v2`, paired with `--drafter-path ./overlays/mtp_dual_d8`). |
 | `--loop-overlay DIR` | auto `hyperloop` (`--mode hyperloop`) | Explicit loop bridge directory, `default`/`hyperloop`, or `none` (zero-gate two-pass). |
 | `--vision {cpu,cuda,off}` | `cpu` | Optional 30-layer Pixtral inline base64 image encoder placement. |
 

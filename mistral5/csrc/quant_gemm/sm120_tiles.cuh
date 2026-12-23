@@ -22,8 +22,8 @@ __device__ __forceinline__ float2 narrow(Hbm5Mx8 x,Hbm5Mx8 w,int row,int tile) {
     const unsigned lo=p==g/4 ? mask:0, hi=p==2+g/4 ? mask:0;
     const uint4* d=reinterpret_cast<const uint4*>(w.data)+tile*K+lane;
     const auto* scale=reinterpret_cast<const unsigned*>(w.scale)+tile*(K/8)+2*g+(p&1);
-    const auto* b=x.data+row*K;
-    const auto* sx=reinterpret_cast<const unsigned*>(x.scale)+row*(K/128);
+    const auto* b=x.data+size_t(row)*K;
+    const auto* sx=reinterpret_cast<const unsigned*>(x.scale)+size_t(row)*(K/128);
     float4 acc[Width==32 ? 4:2]={};
     #pragma unroll Iter
     for(int j=0;j<K/128;++j) {

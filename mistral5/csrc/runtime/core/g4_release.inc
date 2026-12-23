@@ -8,7 +8,7 @@ std::string g4_hash(std::span<const uint8_t> data) {
         // Resolve the system OpenSSL provider lazily. Stock execution never
         // needs to load this dependency. The provider lives for the process.
         void* lib=dlopen("libcrypto.so.3",RTLD_LOCAL|RTLD_NOW);
-        require(lib!=nullptr,"G4 validation requires libcrypto.so.3");
+        require(lib!=nullptr,"G4 validation requires libcrypto.so.3 (on Debian/Ubuntu: apt install libssl3)");
         auto f=reinterpret_cast<Sha256>(dlsym(lib,"SHA256"));
         require(f!=nullptr,"G4 SHA-256 provider missing");
         return f;

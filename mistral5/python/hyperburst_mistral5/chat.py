@@ -147,12 +147,20 @@ def _validate_common(args: dict, *, is_chat: bool) -> tuple[
             val = args[pen]
             if type(val) not in (int, float) or not math.isfinite(val) or not -2.0 <= val <= 2.0:
                 raise BadRequest(f"invalid {pen}")
+            if val != 0:
+                raise BadRequest(f"nonzero {pen} is unsupported")
     if "repetition_penalty" in args:
         rep = args["repetition_penalty"]
         if type(rep) not in (int, float) or not math.isfinite(rep) or not 0.0 < rep <= 10.0:
             raise BadRequest("invalid repetition_penalty")
-    if "logit_bias" in args and not isinstance(args["logit_bias"], dict):
-        raise BadRequest("logit_bias must be an object")
+        if rep != 1.0:
+            raise BadRequest("non-unit repetition_penalty is unsupported")
+    if "logit_bias" in args:
+        lb = args["logit_bias"]
+        if not isinstance(lb, dict):
+            raise BadRequest("logit_bias must be an object")
+        if lb:
+            raise BadRequest("nonempty logit_bias is unsupported")
     if "metadata" in args and not isinstance(args["metadata"], dict):
         raise BadRequest("metadata must be an object")
     if "store" in args:
@@ -178,8 +186,10 @@ def _validate_common(args: dict, *, is_chat: bool) -> tuple[
             or (opts and not stream)):
         raise BadRequest("invalid stream_options")
     if "continuous_usage_stats" in opts:
-        _boolean(opts["continuous_usage_stats"], "continuous_usage_stats")
-    include_usage = _boolean(opts.get("include_usage", False), "include_usage")
+        if _boolean(opts["continuous_usage_stats"], "continuous_usage_stats"):
+            raise BadRequest("continuous_usage_stats=true is unsupported")
+    raw_include_usage = opts.get("include_usage", False)
+    include_usage = False if raw_include_usage is None else _boolean(raw_include_usage, "include_usage")
     return_ids = _boolean(args.get("return_token_ids", False), "return_token_ids")
     requested_limit = _requested_token_limit(args)
     seed = args["seed"] if "seed" in args else secrets.randbits(64)
@@ -223,6 +233,8 @@ def _check_messages(messages: list[dict]) -> int:
             if not isinstance(part, dict):
                 raise BadRequest("expected a content part")
             if part.get("type") == "text" and isinstance(part.get("text"), str):
+                continue
+            if msg["role"] == "assistant" and part.get("type") == "thinking" and isinstance(part.get("thinking"), str):
                 continue
             if part.get("type") != "image_url" or msg["role"] not in ("user", "tool"):
                 raise BadRequest("unsupported content part")
@@ -389,7 +401,10 @@ class Service:
                 if self._tower is None:
                     from .vision import Pixtral
                     self._tower = Pixtral(self.vision)
-                pos, raw = self._tower.project(ids, encoded.images)
+                try:
+                    pos, raw = self._tower.project(ids, encoded.images)
+                except ValueError as e:
+                    raise BadRequest(str(e)) from e
             params.update(image_positions=pos, image_bf16=raw)
         return Chat(
             model, ids, params, names, effort, stream, include_usage, return_ids,
@@ -462,7 +477,9 @@ class Completion:
         self.chat = chat
         self.ticket = ticket
         self.parser = StreamParser(
-            tok, chat.tools, chat.stop, include_stop_str_in_output=chat.include_stop_str_in_output,
+            tok, chat.tools, chat.stop,
+            skip_special_tokens=chat.skip_special_tokens,
+            include_stop_str_in_output=chat.include_stop_str_in_output,
         )
         self.meta = {"id": "chatcmpl-" + secrets.token_hex(16), "created": int(time.time()),
                      "model": chat.model}

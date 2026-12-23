@@ -108,12 +108,13 @@ class StreamParser:
     """
 
     def __init__(self, tokenizer, tools: Iterable[str] = (), stop: Iterable[str] = (), *,
-                 include_stop_str_in_output: bool = False):
+                 skip_special_tokens: bool = True, include_stop_str_in_output: bool = False):
         check_tekken(tokenizer)
         self._tok = tokenizer.instruct_tokenizer.tokenizer
         self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._tools = set(tools)
         self._stop = _StopBuffer(stop, include_stop=include_stop_str_in_output)
+        self._skip_special = skip_special_tokens
         self._mode = "content"
         self._name = ""
         self._reason_tail: list[str] = []
@@ -241,6 +242,14 @@ class StreamParser:
                     ended = True
                 else:
                     self._control(token, out)
+            elif self._skip_special and 0 <= token < self._tok.num_special_tokens:
+                if pending:
+                    self._plain(self._utf8.decode(bytes(pending), final=True), out)
+                    self._utf8.reset()
+                    pending.clear()
+                    if self.finish_reason is not None:
+                        return out
+                continue
             else:
                 pending.extend(self._tok.id_to_byte_piece(
                     token, special_token_policy=SpecialTokenPolicy.KEEP))

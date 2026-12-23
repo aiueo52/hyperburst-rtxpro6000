@@ -39,7 +39,7 @@ struct Builder {
         if (o.span_hybrid) {
             c.g4.thinking=take<int>(o.capacity);
             c.g4.think_gap=o.draft_think_gap;
-            c.g4.use_think_step=take<uint8_t>(1);
+            c.g4.use_think_step=take<uint8_t>(o.capacity);
             c.g4.match=take<int>(tree_slots(o));
         }
         c.g4.nodes=tree_extent(o);

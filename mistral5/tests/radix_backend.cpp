@@ -279,6 +279,10 @@ public:
         job.emitted = 0;
         gdp_slots_[size_t(slot)] = 0;
     }
+    int leased_pages(int slot) const noexcept override {
+        if (slot < 0 || slot >= options_.capacity) return -1;
+        return int(jobs_[size_t(slot)].lease.pages.size());
+    }
 
     Stats stats() const override {
         return {

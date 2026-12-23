@@ -2,19 +2,23 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
+import math
 import os
 from pathlib import Path
+import socket
 import sys
 from threading import BoundedSemaphore
+from typing import TYPE_CHECKING
 
-from .chat import BadRequest, Completion, MODEL_ID, Service, UnknownModel
-from .parsing import InvalidOutput
+if TYPE_CHECKING:
+    from .chat import Completion, Service
 
 LOG = logging.getLogger(__name__)
-MAX_BODY = 16 << 20
+MAX_BODY = 64 << 20
 
 
 def _dump(obj) -> bytes:
@@ -49,6 +53,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        from .chat import MODEL_ID
+
         if self.path == "/v1/models":
             model = {"object": "model", "id": MODEL_ID, "owned_by": "mistralai",
                      "created": self.service.created}
@@ -63,6 +69,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, _error("unknown route", "invalid_request_error", 404))
 
     def _body(self) -> dict:
+        from .chat import BadRequest
+
         lengths = self.headers.get_all("Content-Length", [])
         if "Transfer-Encoding" in self.headers or len(lengths) != 1:
             raise BadRequest("expected a single Content-Length")
@@ -71,7 +79,7 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             n = int(lengths[0])
             if not 0 < n <= MAX_BODY:
-                raise BadRequest("request size must be between 1 byte and 16 MiB")
+                raise BadRequest("request size must be between 1 byte and 64 MiB")
             raw = self.rfile.read(n)
             if len(raw) != n:
                 raise BadRequest("truncated request body")
@@ -85,6 +93,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise BadRequest("invalid JSON body") from error
 
     def _stream(self, job: Completion, fd: int) -> None:
+        from .parsing import InvalidOutput
+
         self.close_connection = True
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -99,14 +109,23 @@ class _Handler(BaseHTTPRequestHandler):
         except (ConnectionError, TimeoutError):
             raise
         except Exception as exc:
-            LOG.error("stream failed (%s)", type(exc).__name__)
-            msg = str(exc) if isinstance(exc, InvalidOutput) else "native stream failed"
-            report = job.failure(_error(msg, "server_error", 500))
+            name = type(exc).__name__
+            if name == "Cancelled":
+                raise
+            if name == "Overloaded":
+                report = job.failure(_error("admission queue full", "rate_limit_error", 429))
+            else:
+                LOG.error("stream failed (%s)", name)
+                msg = str(exc) if isinstance(exc, InvalidOutput) else "native stream failed"
+                report = job.failure(_error(msg, "server_error", 500))
             self.wfile.write(b"data: " + _dump(report) + b"\n\n")
         self.wfile.write(b"data: [DONE]\n\n")
         self.wfile.flush()
 
     def do_POST(self):
+        from .chat import BadRequest, UnknownModel
+        from .parsing import InvalidOutput
+
         if self.path not in ("/v1/chat/completions", "/v1/completions"):
             self._send(404, _error("unknown route", "invalid_request_error", 404))
             return
@@ -153,6 +172,8 @@ class _Server(ThreadingHTTPServer):
     block_on_close = True
 
     def __init__(self, engine, host: str, port: int, vision: str, *, tok=None):
+        from .chat import Service
+
         if host not in ("127.0.0.1", "localhost"):
             raise ValueError("this server is restricted to IPv4 loopback")
         self.service = Service(engine, vision=vision, tok=tok)
@@ -162,10 +183,13 @@ class _Server(ThreadingHTTPServer):
     def process_request(self, request, client_address):
         if not self._clients.acquire(blocking=False):
             try:
+                request.settimeout(2.0)
                 body = _dump(_error("HTTP client limit reached", "server_error", 503))
                 head = ("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n"
                         f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n")
                 request.sendall(head.encode() + body)
+            except (ConnectionError, TimeoutError):
+                pass
             finally:
                 self.shutdown_request(request)
             return
@@ -274,6 +298,37 @@ def build_parser() -> argparse.ArgumentParser:
 
 def resolve_engine_kwargs(cli: argparse.ArgumentParser, args: argparse.Namespace) -> tuple[argparse.Namespace, dict]:
     """Validate CLI options and compute keyword arguments for libhyperburst_mistral5_sm120.Engine."""
+    if not 0 <= args.port <= 65535:
+        cli.error("--port must be between 0 and 65535")
+    if not 1 <= args.capacity <= 64:
+        cli.error("--capacity must be between 1 and 64")
+    if not 1 <= args.page_count <= 1048448:
+        cli.error("--page-count must be between 1 and 1048448")
+    if not 0 <= args.prefix_snapshots <= 8192:
+        cli.error("--prefix-snapshots must be between 0 and 8192")
+    if not 64 <= args.prefill_chunk <= 4096 or args.prefill_chunk % 64:
+        cli.error("--prefill-chunk must be a multiple of 64 in [64, 4096]")
+    if not 1 <= args.rounds <= 16:
+        cli.error("--rounds must be between 1 and 16")
+    if args.tree_width != 1 and not 4 <= args.tree_width <= 12:
+        cli.error("--tree-width must be 1 or between 4 and 12")
+    if args.submoe_k_root is not None and not 4 <= args.submoe_k_root <= 10:
+        cli.error("--submoe-k-root must be between 4 and 10")
+    if args.submoe_k_spec is not None and not 3 <= args.submoe_k_spec <= 10:
+        cli.error("--submoe-k-spec must be between 3 and 10")
+    if args.submoe_mass is not None and (not math.isfinite(args.submoe_mass) or not 0 < args.submoe_mass <= 1):
+        cli.error("--submoe-mass must be finite and in (0, 1]")
+    if args.submoe_tau_cold is not None and (not math.isfinite(args.submoe_tau_cold) or not 0 <= args.submoe_tau_cold <= 1):
+        cli.error("--submoe-tau-cold must be finite and in [0, 1]")
+    if args.submoe_beta is not None and not math.isfinite(args.submoe_beta):
+        cli.error("--submoe-beta must be finite and in [0, 1]")
+    if not math.isfinite(args.draft_gamma):
+        cli.error("--draft-gamma must be finite and between 0.25 and 4")
+    if args.draft_think_gap is not None and not math.isfinite(args.draft_think_gap):
+        cli.error("--draft-think-gap must be finite and in [0, 1000000]")
+    if args.draft_min_gap is not None and not math.isfinite(args.draft_min_gap):
+        cli.error("draft logit gap must be finite and between 0 and 1000000")
+
     if args.model_path:
         os.environ["HBM5_MODEL_PATH"] = str(Path(args.model_path))
     if args.overlay_dir:
@@ -289,9 +344,13 @@ def resolve_engine_kwargs(cli: argparse.ArgumentParser, args: argparse.Namespace
     args.loop_overlay = resolve_loop_overlay(args.mode, raw_loop_overlay, args.overlay_dir)
     if args.mode == "hyperloop" and raw_loop_overlay != "none":
         if not args.loop_overlay or not (Path(args.loop_overlay) / "manifest.json").is_file():
-            expected = default_overlay_dir(args.overlay_dir) / "hyperloop" / "manifest.json"
+            missing_loop = (
+                Path(args.loop_overlay) / "manifest.json"
+                if args.loop_overlay
+                else default_overlay_dir(args.overlay_dir) / "hyperloop" / "manifest.json"
+            )
             cli.error(
-                f"--mode hyperloop requires learned bridge manifest at {expected} "
+                f"--mode hyperloop requires learned bridge manifest at {missing_loop} "
                 "(download aiueo52/Mistral-5-Nano-hyperburst into ./overlays, or pass --loop-overlay none for identity replay)"
             )
     if args.loop_overlay and args.loop_steps != 2:
@@ -312,14 +371,16 @@ def resolve_engine_kwargs(cli: argparse.ArgumentParser, args: argparse.Namespace
             cli.error("--gdp-fp8-layers requires hyper")
         extra["gdp_fp8_layers"] = args.gdp_fp8_layers
     # Keep explicit legacy, history and multi-branch requests independent.
-    automatic = (args.precision == "hyper" and args.drafter_overlay is None
+    auto_base = (args.precision == "hyper" and args.drafter_overlay is None
                  and args.drafter_mode == "auto" and not args.drafter_path
                  and args.tree_width == 1 and args.history_policy == "off"
-                 and args.spec_mode in (None, "tree8", "tree16") and args.draft_shortlist == "model")
-    if automatic:
+                 and args.draft_shortlist == "model")
+    automatic = auto_base and args.spec_mode in (None, "tree8", "tree16")
+    auto_linear8 = auto_base and args.spec_mode == "linear8"
+    if automatic or auto_linear8:
         args.drafter_overlay = str(default_overlay_dir(args.overlay_dir) / "mtp_dual_d8")
         if args.drafter_topology is None:
-            args.drafter_topology = "span_hybrid"
+            args.drafter_topology = "span_hybrid" if automatic else "chain"
         if args.draft_fp4 is None:
             args.draft_fp4 = True
     elif args.drafter_overlay is None:
@@ -330,11 +391,17 @@ def resolve_engine_kwargs(cli: argparse.ArgumentParser, args: argparse.Namespace
             cli.error("conflicting drafter modes")
         mode = args.drafter_overlay
     elif args.drafter_overlay != "stock":
-        if path or not args.drafter_overlay:
-            cli.error("provide exactly one overlay directory")
+        if not args.drafter_overlay or (path and Path(path) != Path(args.drafter_overlay)):
+            cli.error("provide at most one overlay directory (--drafter-overlay DIR or --drafter-path DIR)")
         path = args.drafter_overlay
+        if (automatic or auto_linear8) and not (Path(path) / "m5_d8_step_adapters.safetensors").is_file():
+            expected_d8 = Path(path) / "m5_d8_step_adapters.safetensors"
+            cli.error(
+                f"--precision hyper requires D8 drafter weights at {expected_d8} "
+                "(download aiueo52/Mistral-5-Nano-hyperburst into ./overlays, pass --overlay-dir DIR, or pass --drafter-overlay stock)"
+            )
         if not Path(path).is_dir():
-            cli.error("--drafter-overlay must name a release directory or a supported drafter")
+            cli.error(f"--drafter-overlay directory not found: {path} (or pass stock / d6 / litetree_v2)")
     elif mode == "auto":
         mode = "stock"
     d8 = mode == "d8" or (mode == "auto" and path and
@@ -366,7 +433,17 @@ def resolve_engine_kwargs(cli: argparse.ArgumentParser, args: argparse.Namespace
             cli.error("stock mode requires no overlay and chain topology")
     else:
         if not path and mode in ("d8", "litetree_v2"):
-            cli.error("a v2 mode requires --drafter-overlay DIR")
+            candidate_d8 = default_overlay_dir(args.overlay_dir) / "mtp_dual_d8"
+            if (candidate_d8 / "m5_d8_step_adapters.safetensors").is_file():
+                path = str(candidate_d8)
+            else:
+                cli.error(f"--drafter-overlay {mode} requires --drafter-path DIR (or pass --drafter-overlay DIR)")
+        if not path and mode in ("d6", "litetree"):
+            candidate_v1 = default_overlay_dir(args.overlay_dir) / "mtp_dual_d8"
+            if (candidate_v1 / "manifest.json").is_file():
+                path = str(candidate_v1)
+            else:
+                cli.error(f"--drafter-overlay {mode} requires --drafter-path DIR (or pass --drafter-overlay DIR)")
         if args.tree_width != 1 or args.history_policy != "off" or args.draft_shortlist != "model":
             cli.error("overlay drafter requires --tree-width 1, --history-policy off and --draft-shortlist model")
         if args.drafter_topology == "dp_hybrid" and (not d8 or (args.draft_min_gap and args.draft_min_depth is None)):
@@ -418,17 +495,72 @@ def resolve_engine_kwargs(cli: argparse.ArgumentParser, args: argparse.Namespace
     return args, engine_kwargs
 
 
-def main(argv: list[str] | None = None):
-    cli = build_parser()
-    args, engine_kwargs = resolve_engine_kwargs(cli, cli.parse_args(argv))
+def preflight(cli: argparse.ArgumentParser, args: argparse.Namespace, engine_kwargs: dict):
+    """Verify native module, checkpoint/tokenizer, OpenSSL, and TCP port before GPU allocation."""
     py_root = str(Path(__file__).resolve().parents[1])
     if py_root not in sys.path:
         sys.path.insert(0, py_root)
+    try:
+        import libhyperburst_mistral5_sm120  # noqa: F401
+    except ModuleNotFoundError as exc:
+        if exc.name == "libhyperburst_mistral5_sm120":
+            cli.error(
+                "libhyperburst_mistral5_sm120 extension not found; compile it first with "
+                "`python3 build_sm120.py --jobs 4 --verify-sass`"
+            )
+        raise
+
+    from .model_config import INDEX, model_dir, tokenizer
+    from .parsing import check_tekken
+
+    try:
+        root = model_dir()
+    except RuntimeError as exc:
+        cli.error(str(exc))
+    if not root.is_dir():
+        cli.error(f"model directory does not exist: {root}")
+    for fname in ("params.json", "tekken.json", INDEX):
+        if not (root / fname).is_file():
+            cli.error(f"missing {fname} in model directory: {root}")
+    try:
+        tok = tokenizer(root)
+        check_tekken(tok)
+    except Exception as exc:
+        cli.error(f"failed to load Tekken tokenizer from {root / 'tekken.json'}: {exc}")
+
+    uses_overlays = engine_kwargs.get("drafter_overlay", "stock") != "stock" or bool(engine_kwargs.get("loop_overlay"))
+    if uses_overlays:
+        try:
+            ctypes.CDLL("libcrypto.so.3")
+        except OSError as exc:
+            cli.error(f"overlay SHA-256 verification requires libcrypto.so.3 (on Debian/Ubuntu: apt install libssl3): {exc}")
+
+    if args.port != 0:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                probe.bind((args.host, args.port))
+            except OSError as exc:
+                cli.error(f"cannot bind {args.host}:{args.port}: {exc}")
+    return tok
+
+
+def main(argv: list[str] | None = None):
+    cli = build_parser()
+    args, engine_kwargs = resolve_engine_kwargs(cli, cli.parse_args(argv))
+    tok = preflight(cli, args, engine_kwargs)
     from libhyperburst_mistral5_sm120 import Engine
 
     engine = Engine(**engine_kwargs)
     try:
-        with make_server(engine, args.host, args.port, vision=args.vision) as server:
+        server = make_server(engine, args.host, args.port, vision=args.vision, tok=tok)
+    except BaseException:
+        engine.close()
+        raise
+    with server:
+        from .chat import MODEL_ID
+
+        try:
             extra_info = {k: v for k, v in engine_kwargs.items() if k not in {
                 "capacity", "page_count", "prefix_snapshots", "prefill_chunk",
                 "rounds", "tree_width", "precision", "spec_mode", "draft_shortlist",
@@ -446,8 +578,8 @@ def main(argv: list[str] | None = None):
                 **extra_info,
             }), flush=True)
             server.serve_forever()
-    finally:
-        engine.close()
+        finally:
+            engine.close()
 
 
 if __name__ == "__main__":

@@ -49,7 +49,7 @@ Radix::Node* Radix::walk(Node* parent,std::span<const int32_t> ids,int begin,boo
 }
 
 void Radix::prune(Node* n) noexcept {
-    while (n!=&root_ && !n->children && n->entry<0) {
+    while (n!=&root_ && !n->children && !n->readers && n->entry<0) {
         Node* parent=n->edge->parent;
         --parent->children;
         auto it=edges_.find(*n->edge);
@@ -88,7 +88,8 @@ int Radix::page_victim() const {
     for (int i=0;i<int(entries_.size());++i) {
         const auto& entry=entries_[i];
         if (entry.pins || !entry.node) continue;
-        // Only leaf entries own exclusive tail KV pages (refs == 1). Dropping
+        if (std::ranges::none_of(entry.pages,[&](int p){ return refs_[p]==1; })) continue;
+        // Only entries owning exclusive tail KV pages (refs == 1) can reclaim memory.
         // a leaf peels back the branch gradually and self-demotes its parent.
         const int children=entry.node->children;
         const int tier=(!entry.terminal && children==0) ? 0 :
@@ -255,7 +256,7 @@ void Radix::commit(Lease& l,std::span<const int32_t> prompt,int end) {
                 fresh.node=n;
                 fresh.touched=++clock_;
                 // This duplicate is kept as a transient reader, never indexed.
-                ++n->children;
+                ++n->readers;
             }
             ++fresh.pins;
         }
@@ -266,7 +267,7 @@ void Radix::commit(Lease& l,std::span<const int32_t> prompt,int end) {
     if (l.pin>=0) {
         auto& old=entries_[l.pin];
         if (!--old.pins && old.node->entry!=l.pin) {
-            --old.node->children;
+            --old.node->readers;
             prune(old.node);
             old.node=nullptr;
         }
@@ -280,7 +281,7 @@ void Radix::release(Lease& l) noexcept {
     if (l.pin>=0) {
         auto& old=entries_[l.pin];
         if (!--old.pins && old.node->entry!=l.pin) {
-            --old.node->children;
+            --old.node->readers;
             prune(old.node);
             old.node=nullptr;
         }

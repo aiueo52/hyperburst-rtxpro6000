@@ -167,7 +167,11 @@ git clone https://github.com/aiueo52/hyperburst-rtxpro6000.git
 cd hyperburst-rtxpro6000/mistral5
 
 # Install Python CLI & runtime dependencies (CUDA 13.0+, Python 3.11+)
-python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy torch
+python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy
+python3 -m pip install -U "torch>=2.4" --index-url https://download.pytorch.org/whl/cpu
+
+# Download base checkpoint (~63.3 GB)
+hf download mistralai/NemoChonk-Nano-95B-A7B-Preview --local-dir /path/to/NemoChonk-Nano-95B-A7B-Preview
 
 # Download overlays (~245 MB / 234 MiB) into ./overlays/{mtp_dual_d8,hyperloop}
 hf download aiueo52/Mistral-5-Nano-hyperburst --local-dir ./overlays

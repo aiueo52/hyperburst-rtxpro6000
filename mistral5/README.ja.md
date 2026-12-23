@@ -13,7 +13,7 @@
 
 ## 動作要件
 
-- **GPU**: NVIDIA RTX PRO 6000 Blackwell × 1 枚（96 GB GDDR7、`SM120a` / Compute Capability `12.0`；常駐 VRAM は約 `65.5〜70.3 GiB`、最小 VRAM チェック既定 `80 GiB`、`HBM5_MIN_VRAM_GB` で変更可）。
+- **GPU**: NVIDIA RTX PRO 6000 Blackwell × 1 枚（96 GB GDDR7、`SM120a` / Compute Capability `12.0`；マルチ GPU 分散や CPU オフロード無しの単一 GPU 常駐で VRAM 約 `65.5〜70.3 GiB` が必要、最小 VRAM チェック既定 `80 GiB`、`HBM5_MIN_VRAM_GB` は十分な空き VRAM がある単一 GPU 向けにのみ変更可）。
 - **CUDA Toolkit**: `nvcc` / `cuobjdump` が `sm_120a` に対応した **CUDA 13.0 以上**（CUDA 13.0.88 で検証済）。
 - **C++ コンパイラ＆ヘッダ**: C++20 対応 `g++`、OpenSSL 3（`libcrypto.so.3` / `libssl-dev`、オーバーレイ SHA-256 検証用）、`pybind11`、`nlohmann/json.hpp`：
   ```bash
@@ -21,7 +21,7 @@
   sudo apt install nlohmann-json3-dev pybind11-dev libssl-dev
   ```
   任意のヘッダ場所は `HBM5_PYBIND11_INCLUDE` / `HBM5_JSON_INCLUDE` でも指定可能です。
-- **Python**: Python 3.11–3.13（Python 3.12 + `mistral-common 2.0.0rc1` で検証済）、`huggingface_hub[cli]`、`mistral-common>=1.13.1`、`pillow`、`safetensors`、`numpy`、`torch`（CPU 版 PyTorch は任意の Pixtral 画像エンコーダ使用時のみ利用）。
+- **Python**: Python 3.11–3.13（Python 3.12 + `mistral-common 2.0.0rc1` で検証済）、`huggingface_hub[cli]`、`mistral-common>=1.13.1`、`pillow`、`safetensors`、`numpy`、`torch>=2.4`、`pytest`（CPU 版 PyTorch は任意の Pixtral 画像エンコーダおよびオフライン Vision テスト時のみ利用）。
 
 ---
 
@@ -33,8 +33,10 @@
 git clone https://github.com/aiueo52/hyperburst-rtxpro6000.git
 cd hyperburst-rtxpro6000/mistral5
 
-# Python CLI ＆ ランタイム依存パッケージの導入
-python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy torch
+# Python CLI ＆ ランタイム依存パッケージの導入（CPU 版 torch で余計な CUDA wheel を回避）
+python3 -m pip install -U "huggingface_hub[cli]" "mistral-common>=1.13.1" pillow pybind11 safetensors numpy pytest
+python3 -m pip install -U "torch>=2.4" --index-url https://download.pytorch.org/whl/cpu
+python3 -m pip install -e . --no-build-isolation --no-deps  # 任意の editable インストール
 
 # ベースモデルのダウンロード（約 63.3 GB）
 hf download mistralai/NemoChonk-Nano-95B-A7B-Preview --local-dir /path/to/NemoChonk-Nano-95B-A7B-Preview
@@ -60,6 +62,19 @@ python3 -m hyperburst_mistral5.server --precision hyper
 
 # 3) 厳密無損失リファレンス: normal（標準 linear3 MTP；273 decode / 259 HTTP tok/s）
 python3 -m hyperburst_mistral5.server --precision normal
+```
+
+### 3. OpenAI チャット / テキスト補完リクエスト送信例
+
+```bash
+curl -s http://127.0.0.1:8000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+    "reasoning_effort": "high",
+    "temperature": 0.0,
+    "messages": [{"role": "user", "content": "Prove that there are infinitely many primes."}]
+  }' | python3 -m json.tool
 ```
 
 - **OpenAI / vLLM / ベンチマークハーネス互換仕様**:
@@ -113,7 +128,7 @@ python3 -m hyperburst_mistral5.server --precision normal
 | `--prefix-snapshots N` | `64` | フル FP32 GDP + DSA 基数キャッシュチェックポイント数（`0..8192`）。 |
 | `--hyper-l2-mib N` | `64` (`hyper` / `hyperloop`) | `--precision hyper` / `--mode hyperloop` 時の CUDA L2 永続キャッシュヒント枠（`1..80` MiB）。 |
 | `--verifier {linear3,linear6,linear8,tree8,tree16}` | `tree8` (`D8`) / `linear3` (標準) | 投機検証スケジュール（4 並列以下で共有木 `tree8`/`tree16`、それ以上は自動で `linear3`）。 |
-| `--drafter-overlay DIR` | 自動 `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | 明示的なドラフタディレクトリまたは `stock` / `d6` / `litetree_v2`（`--drafter-path ./overlays/mtp_dual_d8` と併用）。 |
+| `--drafter-overlay DIR` | 自動 `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | 明示的なドラフタディレクトリ（例: `./overlays/mtp_dual_d8`）、またはモード名（`stock` / `d6` / `litetree` / `d8` / `litetree_v2`、併用時は `--drafter-path ./overlays/mtp_dual_d8`）。 |
 | `--loop-overlay DIR` | 自動 `hyperloop` (`--mode hyperloop`) | 明示的なループブリッジディレクトリ、`default`/`hyperloop`、または `none`（ゼロゲート 2 周）。 |
 | `--vision {cpu,cuda,off}` | `cpu` | 任意の 30 層 Pixtral 画像エンコーダの実行デバイス。 |
 

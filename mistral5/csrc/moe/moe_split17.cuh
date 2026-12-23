@@ -367,7 +367,24 @@ cudaError_t run(const bf* shortcut,Hbm5Mx8 input,const Hbm5MoeWeights& w,
     // Each owner has at least one retained slot. Heavy W2 owners
     // have at least three. Use host constants during graph capture.
     const auto& plan=hbm5_route_plan;
-    const int bound=plan.k_root ? plan.k_root+(Rows-1)*plan.k_spec : Rows*top;
+    auto max_routes=[&]() {
+        if(!plan.k_root) return Rows*top;
+        if(plan.tree_width<0) {
+            const int live=std::min(Rows,-plan.tree_width);
+            return std::min(Rows*top,live>0 ? plan.k_root+(live-1)*plan.k_spec : 0);
+        }
+        if(plan.tree_width==0 && plan.k_root==6) return Rows*6;
+        if(plan.reuse>=2) return Rows*top;
+        const int spec=std::max(3,plan.k_spec);
+        const int leaf=std::max(3,plan.leaf_cap ? plan.leaf_cap : plan.k_spec);
+        int sum=0;
+        for(int w=0;w<Rows;++w) {
+            const int r=plan.tree_width>1 ? (w%plan.tree_width) : w;
+            sum+=(r==0) ? plan.k_root : (r>=3 ? leaf : spec);
+        }
+        return std::min(Rows*top,sum);
+    };
+    const int bound=std::min(max_routes(),experts);
     if constexpr(Rows==4)
         marked_input<<<bound*(hidden_dim/128),128,0,s>>>(w.experts,groups,{a.x,a.sx},a.hidden,a.sh,mask);
     else if constexpr(Rows==8) {

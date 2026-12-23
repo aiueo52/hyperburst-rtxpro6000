@@ -26,7 +26,7 @@ __device__ __forceinline__ unsigned save(float a,float b,float c,float d,int slo
     unsigned v=__byte_perm(raw,__shfl_xor_sync(full,raw,4),(g&1)?0x3715u:0x6240u);
     v=__byte_perm(v,__shfl_xor_sync(full,v,8),(g&2)?0x3276u:0x5410u);
     if(slot<0)return 0u;
-    const int k32=slot*(hidden_dim/32)+col/32;
+    const size_t k32=size_t(slot)*(hidden_dim/32)+col/32;
     const int p=((g&1)<<1)|(g>>2);
     reinterpret_cast<unsigned*>(data)[k32/2*16+p*4+(k32&1)*2+((g>>1)&1)]=v;
     if(!g)scale[k32]=uint8_t(e);
@@ -40,6 +40,10 @@ __global__ void first(const Hbm5Expert* table,Groups groups,const int32_t* ids,i
     const int rank=task/slabs,slab=task%slabs;
     if(rows>1 && rank>=groups.counts[experts])return;
     const int idx=rows==1?ids[rank]:groups.tiles[rank].x;
+    if(idx<0) {
+        if(!lane)presence[rank*slabs+slab]=0;
+        return;
+    }
     const auto s=location(groups,rank,idx,rows);
     const auto e=table[idx];
     const int row=s.in/top,col=slab*32+(lane>>2);
@@ -75,12 +79,13 @@ __global__ void second(const Hbm5Expert* table,Groups groups,const int32_t* ids,
     const int rank=blockIdx.x/slabs,slab=blockIdx.x%slabs;
     if(rows>1 && rank>=groups.counts[experts])return;
     const int idx=rows==1?ids[rank]:groups.tiles[rank].x;
+    if(idx<0)return;
     const auto s=location(groups,rank,idx,rows);
     const auto e=table[idx];
     const int lane=threadIdx.x&31,warp=threadIdx.x/32,p=lane&3;
     const auto bits=reinterpret_cast<const unsigned*>(presence+rank*(k/32))[lane];
-    const auto* input=reinterpret_cast<const uint4*>(x.data)+s.in*(k/16)+p;
-    const auto* sf=reinterpret_cast<const uint16_t*>(x.scale)+s.in*(k/64);
+    const auto* input=reinterpret_cast<const uint4*>(x.data)+size_t(s.in)*(k/16)+p;
+    const auto* sf=reinterpret_cast<const uint16_t*>(x.scale)+size_t(s.in)*(k/64);
     float4 chains[2]={};
     #pragma unroll 4
     for(int i=0;i<k/128;++i) {

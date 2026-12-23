@@ -362,7 +362,9 @@ extern "C" cudaError_t hbm5_fp8_b32_prepare(const void* src,void* scratch,
 extern "C" cudaError_t hbm5_pack_mxfp8(const void* src, const float* s, uint8_t* dst,
                                       uint8_t* scale, int n, int k,
                                       uint32_t* flags, cudaStream_t stream) {
-    if (!src || !s || !dst || !scale || !flags || !hbm5::shape(n, k, 32))
+    if (!src || !s || !dst || !scale || !flags || !hbm5::shape(n, k, 32) ||
+        (uintptr_t(src) & 1) || (uintptr_t(s) & 3) || (uintptr_t(dst) & 3) ||
+        (uintptr_t(flags) & 3))
         return cudaErrorInvalidValue;
     const size_t count = size_t(n) * k;
     hbm5::pack_kernel<<<(count+1023)/1024, 256, 0, stream>>>(
@@ -372,7 +374,8 @@ extern "C" cudaError_t hbm5_pack_mxfp8(const void* src, const float* s, uint8_t*
 
 extern "C" cudaError_t hbm5_quantize(const void* src, uint8_t* dst, uint8_t* scale,
                                     int rows, int k, cudaStream_t stream) {
-    if (!src || !dst || !scale || !hbm5::shape(rows, k, 32)) return cudaErrorInvalidValue;
+    if (!src || !dst || !scale || !hbm5::shape(rows, k, 32) ||
+        (uintptr_t(src) & 1) || (uintptr_t(dst) & 3)) return cudaErrorInvalidValue;
     const size_t count = size_t(rows) * k;
     hbm5::quant_kernel<<<(count+1023)/1024, 256, 0, stream>>>(
         static_cast<const hbm5::bf*>(src), dst, scale, count);
@@ -387,7 +390,8 @@ extern "C" cudaError_t hbm5_rms_norm_ordered(const void* x, const void* w, void*
                                     int rows, int k, float eps, cudaStream_t stream, int decode_order) {
     if (unsigned(decode_order)>1) return cudaErrorInvalidValue;
     using namespace hbm5;
-    if (!x || !w || !y || !shape(rows, k) || !std::isfinite(eps) || eps <= 0)
+    if (!x || !w || !y || !shape(rows, k) || !std::isfinite(eps) || eps <= 0 ||
+        ((uintptr_t(x) | uintptr_t(w) | uintptr_t(y)) & (k == width ? 7 : 1)))
         return cudaErrorInvalidValue;
     if (k == width) {
         rms_3072_kernel<<<rows, contiguous_rms_threads(decode_order ? 1:rows), 0, stream>>>(

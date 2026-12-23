@@ -4,9 +4,9 @@
 // in a single aligned 128-bit vector per lane. No W1 or W2 repack.
 namespace physical_dense {
 __global__ void prepare(const uint8_t* x,uint4* y,int rows) {
-    const int i=blockIdx.x*blockDim.x+threadIdx.x;
-    if (i>=rows*(latent_dim/16)) return;
-    const unsigned* w=reinterpret_cast<const unsigned*>(x)+(i&~3)*4+(i&3);
+    const size_t i=size_t(blockIdx.x)*blockDim.x+threadIdx.x;
+    if (i>=size_t(rows)*(latent_dim/16)) return;
+    const unsigned* w=reinterpret_cast<const unsigned*>(x)+(i&~size_t(3))*4+(i&3);
     y[i]=make_uint4(w[0],w[4],w[8],w[12]);
 }
 __device__ __forceinline__ void hidden(float a,float b,float c,float d,int slot,int col,
@@ -42,7 +42,7 @@ struct B64 {
 };
 template<int K>
 __device__ __forceinline__ B64 load(Hbm5Mx8 x,int row,int j) {
-    const int i=row*(K/64)+j;
+    const size_t i=size_t(row)*(K/64)+j;
     return {reinterpret_cast<const uint4*>(x.data)[4*i+(threadIdx.x&3)],
             reinterpret_cast<const uint16_t*>(x.scale)[i]};
 }
@@ -70,7 +70,7 @@ __device__ __forceinline__ void tail(Hbm5Expert expert,Hbm5Mx8 x,const int* slot
     for(int i=0;i<tokens;++i) {
         const auto y=part[i].finish(!Pair);
         if (!(threadIdx.x&3)) {
-            const int off=slots[i]*latent_dim+a;
+            const size_t off=size_t(slots[i])*latent_dim+a;
             projected[off]=bf16(y.x); projected[off+8]=bf16(y.y);
         }
     }

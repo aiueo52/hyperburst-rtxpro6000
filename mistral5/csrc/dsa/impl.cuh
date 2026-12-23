@@ -148,6 +148,15 @@ __device__ inline int length(const Pages& p, int row) {
     }
     return pos + 1;
 }
+__device__ __forceinline__ int prefix_depth(const Pages& p, int row, int base) {
+    const int n = length(p, row);
+    if (n && (base < 0 || n <= base || n - base > p.tokens ||
+         (p.sequence && p.sequence[row] != p.sequence[0]))) {
+        atomicOr(p.errors, HBM5_DSA_BAD_ROW);
+        return 0;
+    }
+    return n;
+}
 template<bool Draft>
 __device__ inline int slot(const Pages& p, int row, int position) {
     if constexpr (Draft) {

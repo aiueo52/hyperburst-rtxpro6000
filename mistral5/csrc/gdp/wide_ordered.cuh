@@ -152,8 +152,8 @@ __global__ void __launch_bounds__(128,1) gdp_fused_in_proj_pack_eight(DecodeInpu
     for (int row=blockIdx.x;row<a.n;row+=gridDim.x) {
         wide_prep<false,false,128>(a,row);
         if constexpr (Packed) {
-            auto* dst=reinterpret_cast<unsigned*>(a.converted)+(row&~7)*(D/2)+(row&7);
-            const auto* src=as_bf(a.reader.normed)+row*D;
+            auto* dst=reinterpret_cast<unsigned*>(a.converted)+size_t(row&~7)*(D/2)+(row&7);
+            const auto* src=as_bf(a.reader.normed)+size_t(row)*D;
             #pragma unroll 4
             for (int i=threadIdx.x;i<D/2;i+=128) dst[i*8]=pair_bf(src+2*i);
         }

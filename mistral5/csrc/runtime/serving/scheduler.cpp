@@ -164,10 +164,10 @@ struct Channel {
             // Handle disconnected clients during long prefill or a single blocking collect.
             // The HTTP handler owns the descriptor for the entire wait.
             while (!ready()) {
-                pollfd fd{disconnect_fd, POLLRDHUP, 0};
+                pollfd fd{disconnect_fd, 0, 0};
                 if (::poll(&fd, 1, 0) < 0 && errno != EINTR)
                     throw std::runtime_error("client descriptor poll failed");
-                if (!finalizing && (fd.revents & (POLLRDHUP | POLLHUP | POLLERR | POLLNVAL))) {
+                if (!finalizing && (fd.revents & (POLLHUP | POLLERR | POLLNVAL))) {
                     cancelled = true;
                     cv.notify_all();
                     break;
@@ -381,11 +381,21 @@ void Scheduler::run(Backend& backend) {
                     try {
                         auto& request = active[i]->request;
                         backend.admit(i, request);
+                        const int leased = backend.leased_pages(i);
+                        if (leased >= 0 && leased != active[i]->pages) {
+                            available -= (leased - active[i]->pages);
+                            active[i]->pages = leased;
+                        }
                         // NativeBackend owns the prefill inputs from this point.
                         // Keep only generation controls for validating future deltas.
                         std::vector<int32_t>().swap(request.prompt);
                         std::vector<int32_t>().swap(request.image_positions);
                         std::vector<uint16_t>().swap(request.image_bf16);
+                    } catch (const std::length_error& e) {
+                        if (active[i]->channel->reject(std::make_exception_ptr(Overloaded(e.what()))))
+                            ++rejected;
+                        release(i);
+                        continue;
                     } catch (...) {
                         if (active[i]->channel->reject(std::current_exception())) ++rejected;
                         release(i);
@@ -429,14 +439,24 @@ void Scheduler::run(Backend& backend) {
                 if (!delivered || d.finished) {
                     release(slot);
                 } else {
-                    const int target_tokens = job.prompt_len +
-                        std::min(job.request.max_new_tokens, job.generated + lookahead);
-                    const int target_pages = (target_tokens + page_size - 1) / page_size;
-                    if (target_pages > job.pages) {
-                        const int grow = std::min(available, target_pages - job.pages);
-                        job.pages += grow;
-                        available -= grow;
+                    const int leased = backend.leased_pages(slot);
+                    if (leased >= 0 && leased > job.pages) {
+                        const int sync_grow = std::min(available, leased - job.pages);
+                        job.pages += sync_grow;
+                        available -= sync_grow;
                     }
+                }
+            }
+            for (int slot : batch) {
+                if (!active[slot]) continue;
+                Job& job = *active[slot];
+                const int target_tokens = job.prompt_len +
+                    std::min(job.request.max_new_tokens, job.generated + lookahead);
+                const int target_pages = (target_tokens + page_size - 1) / page_size;
+                if (target_pages > job.pages) {
+                    const int grow = std::min(available, target_pages - job.pages);
+                    job.pages += grow;
+                    available -= grow;
                 }
             }
             update();

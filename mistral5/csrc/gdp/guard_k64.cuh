@@ -131,7 +131,7 @@ cudaError_t launch(Params p,cudaStream_t s) {
 }
 
 inline cudaError_t run(packet12::Call c,cudaStream_t s) {
-    if(c.d.alignment==16 || c.d.a.n!=16) return cudaErrorInvalidValue;
+    if(c.d.alignment==16 || c.d.a.n!=16 || (uintptr_t(c.pack.packed)&31u)) return cudaErrorInvalidValue;
     // The wider margin of 64 times 2^-24 of the segment norm adds a
     // factor of two to the smallest tested margin without disagreements.
     return launch<4,2,1,1,256>({c.d,c.pack,64.f*0x1p-24f},s);

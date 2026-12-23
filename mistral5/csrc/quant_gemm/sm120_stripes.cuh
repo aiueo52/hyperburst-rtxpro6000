@@ -72,8 +72,8 @@ __device__ __forceinline__ float2 direct(Hbm5Mx8 x,Hbm5Mx8 weight,int row,int a,
     const unsigned lo=p==g/4 ? mask:0,hi=p==2+g/4 ? mask:0;
     const auto* d=weight.data+size_t(a)*k;
     const auto* w=reinterpret_cast<const unsigned*>(weight.scale+size_t(a+8*(p&1))*count);
-    const auto* b=x.data+row*k;
-    const auto* sx=reinterpret_cast<const unsigned*>(x.scale+row*count);
+    const auto* b=x.data+size_t(row)*k;
+    const auto* sx=reinterpret_cast<const unsigned*>(x.scale+size_t(row)*count);
     float4 acc[Width==32?4:2]={};
     #pragma unroll Iter
     for(int j=0;j<count/4;++j) {

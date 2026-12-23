@@ -248,11 +248,12 @@ __global__ void finish_tiles(Pages p, float* partial) {
         reinterpret_cast<const float (*)[64]>(out),out,base+peak_start,nullptr);
 }
 
+template<bool Prefix=false>
 __global__ void combine(Pages p, const float* partial, int stride, bf* result) {
     __shared__ float coeff[32];
     __shared__ float mass[32];
     int row = blockIdx.y, h = blockIdx.x, c = threadIdx.x;
-    int n = length(p,row);
+    int n = Prefix ? prefix_depth(p, row, length(p, 0) - 1) : length(p, row);
     int parts = int(ceil_div(min(n,topk),tile));
     const float* base = partial + size_t(row)*stride*split_width;
     if (c < 32) {

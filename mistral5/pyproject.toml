@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hyperburst-mistral5"
+version = "0.1.0"
+description = "Standalone SM120a C++20/CUDA 13 continuous-batching inference engine and OpenAI server for Mistral 5 Nano Preview"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = [
+    "huggingface_hub[cli]",
+    "mistral-common>=1.13.1",
+    "numpy",
+    "pillow",
+    "pybind11",
+    "safetensors",
+]
+
+[project.optional-dependencies]
+vision = ["torch>=2.4"]
+test = ["pytest", "torch>=2.4"]
+
+[project.scripts]
+hyperburst-mistral5-server = "hyperburst_mistral5.server:main"
+
+[tool.setuptools]
+package-dir = {"" = "python"}
+packages = ["hyperburst_mistral5"]

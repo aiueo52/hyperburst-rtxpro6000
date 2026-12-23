@@ -31,8 +31,8 @@ __device__ __forceinline__ void project(Hbm5Mx8 x,Hbm5Mx8 w,void* y,uint8_t* sy,
     } else {
         int c=tile*16+g;
         auto out=static_cast<bf*>(y);
-        if(r<rows){out[r*n+c]=bf16(a.x);out[r*n+c+8]=bf16(a.z);}
-        if(r+1<rows){out[(r+1)*n+c]=bf16(a.y);out[(r+1)*n+c+8]=bf16(a.w);}
+        if(r<rows){out[size_t(r)*n+c]=bf16(a.x);out[size_t(r)*n+c+8]=bf16(a.z);}
+        if(r+1<rows){out[size_t(r+1)*n+c]=bf16(a.y);out[size_t(r+1)*n+c+8]=bf16(a.w);}
     }
 }
 }

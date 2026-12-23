@@ -828,7 +828,7 @@ cudaError_t project_input(const Hbm5GdpLayer& l,const Args& a,void* scratch,
         // K64 packets. Other T16 calls reuse the ordered octets.
         if (packet && a.tokens==16 && narrow_enabled()) {
             packet12::Call c{{in,l.qkv_alignment},packet12::bind(packet)};
-            if (specialized && l.qkv_alignment!=16) return packed_guard::run(c,s);
+            if (specialized && l.qkv_alignment!=16 && !(uintptr_t(packet)&31u)) return packed_guard::run(c,s);
             if (l.qkv_alignment==2) return stream12::run<8,256,true,129,2,2>(c,s);
             if (l.qkv_alignment==16) return stream12::run<8,128,true,129,4,16>(c,s);
             return stream12::run<8,256,true,129,1,4>(c,s);
@@ -971,10 +971,22 @@ extern "C" cudaError_t hbm5_gdp_pack_packet(const void* source,void* packet,size
 cudaError_t hbm5::gdp::pack_model_packet(int alignment,const void* source,void* packet,size_t bytes,
                                          void* tmp,size_t scratch,unsigned* errors,cudaStream_t s) {
     using namespace hbm5::gdp::packet12;
+    const size_t tmp_bytes=size_t(quads)*4;
     if (!source || !packet || !tmp || !errors || bytes<HBM5_GDP_PACKET_BYTES ||
         (uintptr_t(source)&7) || (uintptr_t(packet)&15) || (uintptr_t(tmp)&3) ||
-        (uintptr_t(errors)&3) || scratch<size_t(quads)*4 || tmp==packet ||
-        source==tmp || source==packet) return cudaErrorInvalidValue;
+        (uintptr_t(errors)&3) || scratch<tmp_bytes) return cudaErrorInvalidValue;
+    auto overlaps=[](const void* a,size_t na,const void* b,size_t nb){
+        const auto xa=uintptr_t(a),xb=uintptr_t(b);
+        return xa>xb ? xa-xb<nb : xb-xa<na;
+    };
+    const size_t src_bytes=size_t(P)*D*sizeof(BF);
+    if (overlaps(packet,HBM5_GDP_PACKET_BYTES,tmp,tmp_bytes) ||
+        overlaps(packet,HBM5_GDP_PACKET_BYTES,source,src_bytes) ||
+        overlaps(packet,HBM5_GDP_PACKET_BYTES,errors,sizeof(unsigned)) ||
+        overlaps(tmp,tmp_bytes,source,src_bytes) ||
+        overlaps(tmp,tmp_bytes,errors,sizeof(unsigned)) ||
+        overlaps(source,src_bytes,errors,sizeof(unsigned)))
+        return cudaErrorInvalidValue;
     if (model_palette(alignment,packet)) return palette18::encode(source,packet,tmp,errors,s);
     return hbm5::gdp::slab12::encode<true>(source,packet,tmp,errors,s);
 }

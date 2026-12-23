@@ -1,6 +1,8 @@
 #include "policy.hpp"
 #include <algorithm>
 #include <cstdlib>
+#include <iomanip>
+#include <sstream>
 #include <stdexcept>
 
 namespace hbm5::native {
@@ -17,10 +19,24 @@ Hardware::Hardware() {
     check(cudaGetDevice(&index),"selected GPU");
     check(cudaGetDeviceProperties(&gpu,index),"GPU properties");
     check(cudaMemGetInfo(&free_before,&total),"initial GPU memory");
+    auto gpu_summary = [&]() {
+        std::ostringstream oss;
+        oss << std::fixed << std::setprecision(2)
+            << "GPU " << index << " (" << gpu.name << ", CC " << gpu.major << "." << gpu.minor
+            << ", total " << (double(total) / GiB) << " GiB, free " << (double(free_before) / GiB) << " GiB)";
+        return oss.str();
+    };
     if (gpu.major!=12 || gpu.minor!=0)
-        throw std::runtime_error("expected an SM120a (compute capability 12.0) Blackwell GPU");
+        throw std::runtime_error("expected an SM120a (compute capability 12.0) Blackwell GPU, got " + gpu_summary() +
+                                 "; set CUDA_VISIBLE_DEVICES to an SM120a GPU if present");
+    if (total<48*GiB || free_before<48*GiB)
+        throw std::runtime_error("insufficient single-GPU VRAM on " + gpu_summary() +
+                                 ": this engine loads the full model onto one GPU without multi-GPU sharding or CPU offload "
+                                 "(requires ~65.5-70.3 GiB free VRAM)");
     if (total<min_vram_gb*GiB)
-        throw std::runtime_error("insufficient total GPU VRAM (override floor via HBM5_MIN_VRAM_GB)");
+        throw std::runtime_error("insufficient total GPU VRAM on " + gpu_summary() +
+                                 " (below " + std::to_string(min_vram_gb) +
+                                 " GiB; override floor via HBM5_MIN_VRAM_GB if single-GPU free VRAM is at least 65.5-70.3 GiB)");
 }
 size_t Hardware::consumed() const {
     size_t avail,size;

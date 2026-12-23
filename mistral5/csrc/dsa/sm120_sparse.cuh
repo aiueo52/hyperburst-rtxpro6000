@@ -21,7 +21,7 @@ __global__ void __launch_bounds__(512,2) selected_pv(Pages p,const int* ids,cons
                                                      float* partial) {
     constexpr int D=channels/2;
     const int t=threadIdx.x,lane=t&31,head=t>>5,c=lane%D,row=blockIdx.z;
-    const int col=blockIdx.x*channels,start=blockIdx.y*64,n=length(p,row);
+    const int col=blockIdx.x*channels,start=blockIdx.y*64,n=depth(p,row,length(p,0)-1);
     const int count=min(64,min(n,topk)-start);
     if(count<=0)return;
     __shared__ int phys[64];
@@ -80,13 +80,13 @@ inline cudaError_t sparse(Pages p,const bf* q,const int* ids,bf* out,float* part
     auto* rank=reinterpret_cast<uint16_t*>(logits+R*32*logit_stride);
     invert<<<R,256,0,stream>>>(p,ids,rank);
     if(auto rc=cudaPeekAtLastError();rc!=cudaSuccess)return rc;
-    qk<R,true><<<dim3(16,(p.max_context+R+7)/8),R*keys*4,0,stream>>>(p,q,logits,32,rank);
+    qk<R,true><<<dim3((p.max_context+R+7)/8,16),R*keys*4,0,stream>>>(p,q,logits,32,rank);
     if(auto rc=cudaPeekAtLastError();rc!=cudaSuccess)return rc;
     normalize<<<dim3(16,R),1024,0,stream>>>(p,logits,partial,32);
     if(auto rc=cudaPeekAtLastError();rc!=cudaSuccess)return rc;
     selected_pv<<<dim3(256/channels,32,R),512,0,stream>>>(p,ids,logits,partial);
     if(auto rc=cudaPeekAtLastError();rc!=cudaSuccess)return rc;
-    combine<<<dim3(16,R),256,0,stream>>>(p,partial,32,out);
+    combine<true><<<dim3(16,R),256,0,stream>>>(p,partial,32,out);
     return cudaPeekAtLastError();
 }
 } // namespace prefix

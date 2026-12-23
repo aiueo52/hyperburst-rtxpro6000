@@ -4,6 +4,7 @@
 #include "prefill.hpp"
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <stdexcept>
@@ -32,7 +33,7 @@ struct Session {
     int emitted=0;
     int resume=0;
     int mapped_pages=0;
-    bool wide=false,thinking=false;
+    bool wide=false,thinking=false,finished=false;
     // Short admissions keep all H2D sources alive through the prefill fence.
     Sequence seed{};
     int thinking_flag{};
@@ -156,10 +157,18 @@ class NativeBackend final : public Backend {
             check(sample_distributions(first,c.p,c.work,Purpose::First,0,{},stream_),
                   "first-token distribution");
             check(seed_draft(c,dev_.finished,plan.ready,stream_,c.target.hidden),"pending first token");
-            Batch seed{plan.ready,plan.ready,plan.context,c.draft.seq,c.draft.position,
-                       nullptr,nullptr,nullptr,nullptr,false};
-            network_.mtp(seed,c.draft.ids,c.target.hidden,c.draft.hidden,stream_,{},nullptr,nullptr,0,
-                         plan.ready==1 && (first.greedy_only || c.g4.dp) ? c.g4.use_think_step:nullptr);
+            if (options_.span_hybrid && (first.greedy_only || c.g4.dp)) {
+                for (int i=0;i<plan.ready;++i) {
+                    Batch seed{1,1,plan.context,c.draft.seq+i,c.draft.position+i,
+                               nullptr,nullptr,nullptr,nullptr,false};
+                    network_.mtp(seed,c.draft.ids+i,c.target.hidden+i*width,c.draft.hidden+i*width,
+                                 stream_,{},nullptr,nullptr,0,c.g4.use_think_step+i);
+                }
+            } else {
+                Batch seed{plan.ready,plan.ready,plan.context,c.draft.seq,c.draft.position,
+                           nullptr,nullptr,nullptr,nullptr,false};
+                network_.mtp(seed,c.draft.ids,c.target.hidden,c.draft.hidden,stream_);
+            }
             check(save_draft(c,dev_.finished,plan.ready,stream_),"seed depth-zero MTP");
             if (c.tree.policy==HistoryPolicy::Switch8)
                 check(cudaMemcpyAsync(result()->wide,c.tree.suffix,plan.ready,
@@ -323,6 +332,7 @@ class NativeBackend final : public Backend {
                 hybrid_no_slots_+=r.hybrid_no_slots;
             }
             job.emitted+=r.count;
+            job.finished=d.finished;
             generated_+=r.count;
             rounds_+=r.rounds;
             iterations=std::max(iterations,r.rounds);
@@ -371,16 +381,44 @@ public:
     }
     ~NativeBackend() override {cudaStreamSynchronize(stream_);}
     void admit(int slot,const Request& request) override {
+        if (slot<0 || slot>=options_.capacity) throw std::out_of_range("invalid slot");
         auto& job=jobs_.at(slot);
         if (!job.lease.pages.empty()) throw std::logic_error("slot already admitted");
         const int horizon=std::min(max_length,options_.page_count*page);
         if (request.prompt.empty() || int(request.prompt.size())>=horizon || request.max_new_tokens<1)
             throw std::invalid_argument("request exceeds configured page budget");
+        if (!std::isfinite(request.temperature) || request.temperature<0.f ||
+            !std::isfinite(request.top_p) || request.top_p<=0.f || request.top_p>1.f ||
+            !std::isfinite(request.min_p) || request.min_p<0.f || request.min_p>1.f ||
+            request.top_k<0 || request.top_k>vocabulary)
+            throw std::invalid_argument("invalid temperature, top_p, min_p or top_k");
         bool share=request.image_positions.empty();
         job.request=request;
         job.request.max_new_tokens=std::min(request.max_new_tokens,horizon-int(request.prompt.size()));
         const int initial_extra=std::min(job.request.max_new_tokens,decode_step_tokens(options_));
         radix_.open(job.lease,job.request.prompt,initial_extra,share);
+        struct LeaseGuard {
+            Radix& radix;
+            Session& job;
+            bool committed=false;
+            ~LeaseGuard() {
+                if (!committed) {
+                    radix.release(job.lease);
+                    job.request=Request{};
+                    job.emitted=0;
+                    job.resume=0;
+                    job.wide=false;
+                    job.thinking=false;
+                    job.finished=false;
+                    job.uploading=false;
+                }
+            }
+        } lease_guard{radix_,job};
+        job.emitted=0;
+        job.resume=0;
+        job.wide=false;
+        job.thinking=false;
+        job.finished=false;
         auto& pages=job.lease.pages;
         auto& v=pool_.device;
         auto& s=job.seed;
@@ -421,10 +459,22 @@ public:
         copy_in(loop_.view.seq+slot,&s,sizeof(s),stream_);
         job.uploading=options_.precision=="hyper" && s.length<=64 && share;
         if(!job.uploading)stream_.wait();
+        lease_guard.committed=true;
     }
     std::vector<Delta> advance(std::span<const int> slots) override {
         if (slots.empty() || slots.size()>size_t(options_.capacity))
             throw std::logic_error("invalid active set");
+        uint64_t seen=0;
+        for (int slot:slots) {
+            if (slot<0 || slot>=options_.capacity) throw std::out_of_range("invalid slot");
+            const uint64_t bit=uint64_t{1}<<slot;
+            if (seen&bit) throw std::invalid_argument("duplicate slot");
+            seen|=bit;
+            const auto& job=jobs_[slot];
+            if (job.lease.pages.empty()) throw std::logic_error("slot is not active");
+            if (job.finished || job.emitted>=job.request.max_new_tokens)
+                throw std::logic_error("slot already finished");
+        }
         DrainOnError pending(stream_);
         const uint64_t before_prefill=prefilled_;
         prefill(slots);
@@ -463,6 +513,7 @@ public:
         return out;
     }
     void release(int slot) noexcept override {
+        if (slot<0 || slot>=options_.capacity) return;
         auto& job=jobs_[slot];
         if(job.uploading) {
             (void)cudaStreamSynchronize(stream_);
@@ -474,6 +525,11 @@ public:
         job.resume=0;
         job.wide=false;
         job.thinking=false;
+        job.finished=false;
+    }
+    int leased_pages(int slot) const noexcept override {
+        if (slot<0 || slot>=options_.capacity) return -1;
+        return int(jobs_[slot].lease.pages.size());
     }
     Stats stats() const override {
         const auto& w=network_.weights();

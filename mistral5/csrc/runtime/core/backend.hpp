@@ -141,6 +141,7 @@ struct Delta {
     HistoryPolicy history_policy = HistoryPolicy::Off;
     HistoryCounts history{};
     int tree16_rounds=0,linear6_rounds=0,draft_stops=0;
+    // Single-victim preemption signal: at most one blocked slot per advance() step.
     bool out_of_pages=false;
 };
 
@@ -152,6 +153,7 @@ public:
     // Return exactly one delta per input slot, in the input order.
     virtual std::vector<Delta> advance(std::span<const int> slots) = 0;
     virtual void release(int slot) noexcept = 0;
+    virtual int leased_pages(int slot) const noexcept { (void)slot; return -1; }
     virtual Stats stats() const = 0;
 };
 std::unique_ptr<Backend> make_backend(const Options& options);

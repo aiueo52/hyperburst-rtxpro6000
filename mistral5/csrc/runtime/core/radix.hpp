@@ -20,7 +20,7 @@ class Radix {
     };
     struct Node {
         const Key* edge{};
-        int children=0, entry=-1;
+        int children=0, readers=0, entry=-1;
     };
     struct Entry {
         Node* node{};

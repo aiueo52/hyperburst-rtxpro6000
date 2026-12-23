@@ -68,9 +68,10 @@ static cudaError_t run_layer(const Hbm5GdpLayer *layer,int prefill,void *workspa
                   (!layer->w_o || !aligned(layer->w_o,16) || layer->wo_fp8.data || layer->wo_fp8.scale)))
             return cudaErrorInvalidValue;
     } else if (turbo) {
-        if (!valid_turbo(layer->qkv_fp8) || !valid_turbo(layer->wo_fp8) || layer->packed_bf16!=0)
+        if ((prefill && layer->decode_rms) || !valid_turbo(layer->qkv_fp8) ||
+            !valid_turbo(layer->wo_fp8) || layer->packed_bf16!=0)
             return cudaErrorInvalidValue;
-    } else if (!layer->w_qkv_gate || !layer->w_o ||
+    } else if ((prefill && layer->decode_rms) || !layer->w_qkv_gate || !layer->w_o ||
                (layer->packed_bf16 && (!aligned(layer->w_qkv_gate,16) || !aligned(layer->w_o,16)))) {
         return cudaErrorInvalidValue;
     }
