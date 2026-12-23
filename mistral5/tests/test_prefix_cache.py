@@ -235,3 +235,106 @@ def test_terminal_tail_matrix_width_matches_cold_and_warm_and_exhaustion_is_safe
         assert follow.finished and len(follow.tokens) == 16
     finally:
         tight.close()
+
+
+def test_omitted_max_tokens_full_1m_budget_and_live_http_e2e(radix_engine, tok):
+    """Omitted / -1 max_tokens uses full 1M context remainder safely in C++ and over live HTTP sockets."""
+    import http.client
+    import json
+    from threading import Thread
+    from hyperburst_mistral5.server import make_server
+
+    # Full 16,384-page (1,048,576-token) C++ Scheduler + Radix engine: even a 1-token prompt
+    # resolves max_new_tokens = 1,048,575 (< 1,048,576) and leases only 1 physical page at admission.
+    engine = radix_engine.Engine(
+        capacity=4,
+        page_count=16384,
+        prefix_snapshots=16,
+        prefill_chunk=256,
+        rounds=4,
+    )
+    try:
+        assert engine.max_context_tokens == 1 << 20
+        service = Service(engine, vision="off", tok=tok)
+
+        # 1-token raw prompt via /v1/completions with omitted max_tokens -> exact 1,048,575 budget!
+        comp = service.prepare_completion({"prompt": [1]})
+        assert comp.params["max_new_tokens"] == (1 << 20) - 1
+        job1 = service.start_completion({"prompt": [1]})
+        assert job1.chat.params["max_new_tokens"] == (1 << 20) - 1
+        first_delta = job1.ticket.next(timeout_ms=5000)
+        assert first_delta is not None and len(first_delta.tokens) >= 1
+        job1.ticket.cancel()
+        assert int(engine.stats()["last_initial_pages"]) == 1
+
+        # Live loopback ThreadingHTTPServer E2E check for both /v1/chat/completions and /v1/completions.
+        with make_server(engine, "127.0.0.1", 0, vision="off", tok=tok) as srv:
+            host, port = srv.server_address
+            worker = Thread(target=srv.serve_forever, daemon=True)
+            worker.start()
+            try:
+                for endpoint, payload in (
+                    (
+                        "/v1/chat/completions",
+                        {
+                            "model": "custom/local-checkpoint",
+                            "messages": [{"role": "user", "content": "def f(x):"}],
+                            "max_tokens": -1,
+                            "temperature": 0.0,
+                            "top_p": 0.0,
+                            "stop": ["\ndef"],
+                            "extra_body": {"chat_template_kwargs": {"enable_thinking": False}},
+                        },
+                    ),
+                    (
+                        "/v1/completions",
+                        {
+                            "model": "custom/local-checkpoint",
+                            "prompt": "def f(x):\n",
+                            "temperature": 0.0,
+                            "stop": ["\ndef"],
+                        },
+                    ),
+                ):
+                    # Verify unlimited (-1 / omitted) admission over live SSE stream + early socket close.
+                    conn_stream = http.client.HTTPConnection(host, port, timeout=5)
+                    try:
+                        raw_stream = json.dumps({**payload, "stream": True}).encode("utf-8")
+                        conn_stream.request(
+                            "POST",
+                            endpoint,
+                            body=raw_stream,
+                            headers={"Content-Type": "application/json", "Content-Length": str(len(raw_stream))},
+                        )
+                        resp = conn_stream.getresponse()
+                        assert resp.status == 200
+                        lines = []
+                        for _ in range(4):
+                            line = resp.fp.readline().decode("utf-8")
+                            if line.startswith("data: "):
+                                lines.append(line)
+                        assert lines
+                    finally:
+                        conn_stream.close()
+
+                    conn_sync = http.client.HTTPConnection(host, port, timeout=5)
+                    try:
+                        raw_sync = json.dumps({**payload, "max_tokens": 12}).encode("utf-8")
+                        conn_sync.request(
+                            "POST",
+                            endpoint,
+                            body=raw_sync,
+                            headers={"Content-Type": "application/json", "Content-Length": str(len(raw_sync))},
+                        )
+                        resp = conn_sync.getresponse()
+                        assert resp.status == 200
+                        data = json.loads(resp.read().decode("utf-8"))
+                        assert data["usage"]["completion_tokens"] == 12
+                    finally:
+                        conn_sync.close()
+            finally:
+                srv.shutdown()
+                worker.join(timeout=5)
+        assert not engine.stats()["scheduler_fatal"]
+    finally:
+        engine.close()

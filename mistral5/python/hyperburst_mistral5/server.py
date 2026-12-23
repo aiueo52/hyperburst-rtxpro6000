@@ -107,12 +107,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_POST(self):
-        if self.path != "/v1/chat/completions":
+        if self.path not in ("/v1/chat/completions", "/v1/completions"):
             self._send(404, _error("unknown route", "invalid_request_error", 404))
             return
         job = None
         try:
-            job = self.service.start(self._body())
+            body = self._body()
+            job = (
+                self.service.start_completion(body)
+                if self.path == "/v1/completions"
+                else self.service.start(body)
+            )
             fd = self.connection.fileno()
             if job.chat.stream:
                 self._stream(job, fd)

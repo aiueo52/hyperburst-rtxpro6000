@@ -55,7 +55,9 @@ def reconstruct(events):
     content, reasoning, calls = "", "", []
     for event in events:
         content += event.get("content", "")
-        reasoning += event.get("reasoning", "")
+        if "reasoning" in event or "reasoning_content" in event:
+            assert event.get("reasoning") == event.get("reasoning_content")
+        reasoning += event.get("reasoning_content", "")
         for part in event.get("tool_calls", []):
             i = part["index"]
             if "id" in part:
@@ -71,6 +73,7 @@ def reconstruct(events):
     message = {"role": "assistant", "content": content or None}
     if reasoning:
         message["reasoning"] = reasoning
+        message["reasoning_content"] = reasoning
     if calls:
         message["tool_calls"] = calls
     return message
@@ -124,25 +127,28 @@ def test_tool_roundtrip_and_none_excludes_schema(tok):
     "params",
     [
         {"reasoning_effort": "minimal"},
-        {"max_tokens": 0},
+        {"max_tokens": "256"},
+        {"max_completion_tokens": True},
         {"temperature": 2.1},
-        {"top_p": 0},
+        {"top_p": 1.1},
+        {"top_p": False},
         {"min_p": float("nan")},
         {"temperature": float("inf")},
         {"seed": -1},
-        {"max_tokens": 5, "max_completion_tokens": 6},
         {"max_tokens": (1 << 20) - 1},
         {"n": 2},
         {"n": True},
         {"stream": "yes"},
         {"stream_options": {"include_usage": True}},
-        {"parallel_tool_calls": False},
+        {"parallel_tool_calls": "no"},
         {"tool_choice": "required"},
         {"stream_options": {"x": 2}},
         {"tools": TOOLS * 2},
         {"logprobs": True},
-        {"stop": ["NO"]},
-        {"model": "unknown"},
+        {"stop": [123]},
+        {"model": ""},
+        {"extra_body": ["not-an-object"]},
+        {"chat_template_kwargs": {"enable_thinking": "no"}},
         {"messages": []},
         {"messages": [{"role": "user", "content": {"text": "bad"}}]},
         {"messages": [{"role": "user", "content": [{"type": "input_audio", "audio": "bad"}]}]},
@@ -269,7 +275,7 @@ def test_http_routes_bad_input_and_failure(tok):
     assert request(service, b"", "/health", "GET") == (200, {"status": "ok"})
     assert request(service, b"", "/stats", "GET")[0] == 200
     assert request(service, {}, "/unknown")[0] == 404
-    assert request(service, {"messages": USER, "model": "no"})[0] == 404
+    assert request(service, {"messages": USER, "model": ""})[0] == 400
     assert request(service, {}, extra=b"Transfer-Encoding: chunked\r\n")[0] == 400
     assert request(service, {}, extra=b"Content-Length: 2\r\n")[0] == 400
     for b in (b"{", b"null", b"[1]", b'{"seed":NaN}', b"\xff"):
@@ -278,6 +284,169 @@ def test_http_routes_bad_input_and_failure(tok):
     assert code == 500 and "error" in err and service.engine.ticket.n_cancel == 1
     code, events = request(service, {"messages": USER, "stream": True})
     assert code == 200 and "error" in events[-1] and service.engine.ticket.n_cancel == 1
+
+
+def test_openai_vllm_compat_max_tokens_budget_and_chat_stop(tok):
+    from hyperburst_mistral5.chat import MAX_CONTEXT
+
+    s = Service(None, tok=tok)
+    # 1. Omitted, None, 0, and -1 max_tokens all resolve to full remaining context budget.
+    base = s.prepare({"messages": USER})
+    assert base.params["max_new_tokens"] == MAX_CONTEXT - len(base.prompts)
+    for raw_lim in (0, -1):
+        c1 = s.prepare({"messages": USER, "max_tokens": raw_lim})
+        c2 = s.prepare({"messages": USER, "max_completion_tokens": raw_lim})
+        assert c1.params["max_new_tokens"] == c2.params["max_new_tokens"] == MAX_CONTEXT - len(base.prompts)
+    # Conflicting positive max_tokens and max_completion_tokens prefers max_completion_tokens without HTTP 400.
+    both = s.prepare({"messages": USER, "max_tokens": 256, "max_completion_tokens": 2048})
+    assert both.params["max_new_tokens"] == 2048
+
+    # 2. vLLM / OpenAI harness parameters, extra_body, chat_template_kwargs, top_p=0, and arbitrary model names.
+    compat = s.prepare(
+        {
+            "model": "/models/local/NemoChonk-Nano-95B-A7B-Preview",
+            "messages": USER,
+            "temperature": 0.0,
+            "top_p": 0.0,
+            "n": 1,
+            "logprobs": False,
+            "top_logprobs": None,
+            "frequency_penalty": 0.0,
+            "presence_penalty": 0.0,
+            "repetition_penalty": 1.0,
+            "logit_bias": {},
+            "user": "evalplus",
+            "store": False,
+            "metadata": {"suite": "mbpp"},
+            "service_tier": "default",
+            "parallel_tool_calls": False,
+            "response_format": {"type": "text"},
+            "stop": ["", "\nclass", "\ndef", "\n#", "\nif", "\nprint", "```"],
+            "extra_body": {
+                "min_p": 0.02,
+                "top_k": 40,
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+        }
+    )
+    assert compat.model == "/models/local/NemoChonk-Nano-95B-A7B-Preview"
+    assert compat.effort == "none" and compat.prompts[-2:] == [34, 35]
+    assert compat.params["top_p"] == 1.0 and compat.params["min_p"] == 0.02 and compat.params["top_k"] == 40
+    assert compat.stop == ("\nclass", "\ndef", "\n#", "\nif", "\nprint", "```")
+
+    # 3. Chat stop sequence ignores \ndef inside [THINK] and cancels ticket immediately after visible match.
+    thought = "Check:\ndef draft_fn():\n    return 0\n"
+    visible_ok = "def solve(x):\n    return x * 2\n"
+    trailing = "\ndef extra_unwanted():\n    return -1\n"
+    ids = [34, *encode(tok, thought), 35, *encode(tok, visible_ok + trailing), 2]
+    mbpp_stops = ["\nclass", "\ndef", "\n#", "\nif", "\nprint", "```"]
+
+    eng_sync = FixtureEngine(ids)
+    svc_sync = Service(eng_sync, tok=tok)
+    code, resp = request(svc_sync, {"messages": USER, "model": "custom-alias", "stop": mbpp_stops})
+    assert code == 200 and resp["model"] == "custom-alias"
+    msg = resp["choices"][0]["message"]
+    assert resp["choices"][0]["finish_reason"] == "stop"
+    assert msg["content"] == visible_ok
+    assert msg["reasoning"] == msg["reasoning_content"] == thought.rstrip()
+    # Ticket exited early via next() + cancel() before consuming trailing tokens to EOS!
+    assert eng_sync.ticket.n_collect == 0 and 0 < eng_sync.ticket.n_next < len(ids)
+    assert eng_sync.ticket.n_cancel >= 1
+
+    eng_stream = FixtureEngine(ids)
+    svc_stream = Service(eng_stream, tok=tok)
+    code, events = request(
+        svc_stream,
+        {"messages": USER, "stop": mbpp_stops, "stream": True, "stream_options": {"include_usage": True}},
+    )
+    assert code == 200
+    assert events[-2]["choices"][0]["finish_reason"] == "stop"
+    assert reconstruct([e["choices"][0]["delta"] for e in events[:-1]]) == msg
+    assert 0 < eng_stream.ticket.n_next < len(ids) and eng_stream.ticket.n_cancel >= 1
+
+
+def test_http_v1_completions_mbpp_3shot_sync_and_stream(tok):
+    from hyperburst_mistral5.chat import MAX_CONTEXT
+
+    mbpp_prompt = (
+        '"""Write a function to add two integers."""\n'
+        "def add(a, b):\n    return a + b\n\n"
+        '"""Write a function to square an integer."""\n'
+        "def square(n):\n"
+    )
+    generated_body = "    return n * n\n"
+    generated_overflow = '\ndef cube(n):\n    return n ** 3\n'
+    gen_ids = [*encode(tok, generated_body + generated_overflow), 2]
+    mbpp_stops = ["\nclass", "\ndef", "\n#", "\nif", "\nprint", '"""', "```"]
+
+    # Verify untemplated bos=True encoding across str, [str], [int], and [[int]] (lm-eval formats).
+    s_prep = Service(None, tok=tok)
+    expected_ids = tok.instruct_tokenizer.tokenizer.encode(mbpp_prompt, bos=True, eos=False)
+    for variant in (mbpp_prompt, [mbpp_prompt], expected_ids, [expected_ids]):
+        c = s_prep.prepare_completion({"prompt": variant})
+        assert c.prompts == expected_ids
+        assert c.prompts[0] == 1 and 34 not in c.prompts and 35 not in c.prompts
+        assert c.params["max_new_tokens"] == MAX_CONTEXT - len(expected_ids)
+
+    # Sync /v1/completions preserves leading Python indentation and truncates cleanly at stop.
+    eng_sync = FixtureEngine(gen_ids)
+    svc_sync = Service(eng_sync, tok=tok)
+    code, body = request(
+        svc_sync,
+        {
+            "model": "local-mbpp-target",
+            "prompt": mbpp_prompt,
+            "temperature": 0.0,
+            "top_p": 0.0,
+            "stop": mbpp_stops,
+            "echo": False,
+            "logprobs": None,
+        },
+        path="/v1/completions",
+    )
+    assert code == 200 and body["object"] == "text_completion" and body["model"] == "local-mbpp-target"
+    assert body["id"].startswith("cmpl-")
+    assert body["choices"][0] == {
+        "text": generated_body,
+        "index": 0,
+        "logprobs": None,
+        "finish_reason": "stop",
+    }
+    assert body["usage"]["prompt_tokens"] == len(expected_ids)
+    assert 0 < eng_sync.ticket.n_next < len(gen_ids) and eng_sync.ticket.n_cancel >= 1
+
+    # Streamed /v1/completions holds back stop prefixes and emits identical text.
+    eng_stream = FixtureEngine(gen_ids)
+    svc_stream = Service(eng_stream, tok=tok)
+    code, events = request(
+        svc_stream,
+        {
+            "model": "local-mbpp-target",
+            "prompt": [expected_ids],
+            "stop": mbpp_stops,
+            "stream": True,
+            "stream_options": {"include_usage": True},
+        },
+        path="/v1/completions",
+    )
+    assert code == 200
+    assert all(e["object"] == "text_completion" for e in events)
+    streamed_text = "".join(e["choices"][0]["text"] for e in events[:-1])
+    assert streamed_text == generated_body
+    assert events[-2]["choices"][0]["finish_reason"] == "stop"
+    assert events[-1]["choices"] == [] and events[-1]["usage"]["prompt_tokens"] == len(expected_ids)
+    assert 0 < eng_stream.ticket.n_next < len(gen_ids) and eng_stream.ticket.n_cancel >= 1
+
+    # Invalid /v1/completions payloads return HTTP 400.
+    for bad in (
+        {},
+        {"prompt": ["p1", "p2"]},
+        {"prompt": mbpp_prompt, "echo": True},
+        {"prompt": mbpp_prompt, "suffix": "return n"},
+        {"prompt": mbpp_prompt, "best_of": 2},
+        {"prompt": mbpp_prompt, "logprobs": 5},
+    ):
+        assert request(svc_sync, bad, path="/v1/completions")[0] == 400
 
 
 def test_audit_retains_observed_ids_and_malformed_tool_output(tok):

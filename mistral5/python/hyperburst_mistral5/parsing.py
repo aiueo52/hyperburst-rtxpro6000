@@ -55,6 +55,51 @@ class _Call:
             raise InvalidOutput("generated tool arguments must be a JSON object")
 
 
+class _StopBuffer:
+    """Exact streaming stop-sequence matcher with minimal prefix holdback."""
+
+    def __init__(self, stops: Iterable[str] = (), *, include_stop: bool = False):
+        self._stops = tuple(dict.fromkeys(s for s in stops if s))
+        self._max_len = max((len(s) for s in self._stops), default=0)
+        self._include = include_stop
+        self._pending = ""
+        self.stopped = False
+
+    @property
+    def active(self) -> bool:
+        return bool(self._stops)
+
+    def feed(self, text: str, *, final: bool) -> tuple[str, bool]:
+        if self.stopped:
+            return "", True
+        if not self._stops:
+            return text, False
+        buf = self._pending + text
+        self._pending = ""
+        if not buf:
+            return "", False
+        best_pos: int | None = None
+        best_stop = ""
+        for st in self._stops:
+            idx = buf.find(st)
+            if idx != -1 and (best_pos is None or idx < best_pos):
+                best_pos = idx
+                best_stop = st
+        if not final and self._max_len > 1:
+            start = max(0, len(buf) - (self._max_len - 1))
+            limit = len(buf) if best_pos is None else min(len(buf), best_pos)
+            for p in range(start, limit):
+                tail = buf[p:]
+                if any(len(st) > len(tail) and st.startswith(tail) for st in self._stops):
+                    self._pending = tail
+                    return buf[:p], False
+        if best_pos is not None:
+            self.stopped = True
+            cut = best_pos + (len(best_stop) if self._include else 0)
+            return buf[:cut], True
+        return buf, False
+
+
 class StreamParser:
     """Consume whole native deltas. Only special IDs can change the parser state.
 
@@ -62,11 +107,13 @@ class StreamParser:
     client chunk boundaries. A verbatim audit uses the separate original token IDs.
     """
 
-    def __init__(self, tokenizer, tools: Iterable[str] = ()):
+    def __init__(self, tokenizer, tools: Iterable[str] = (), stop: Iterable[str] = (), *,
+                 include_stop_str_in_output: bool = False):
         check_tekken(tokenizer)
         self._tok = tokenizer.instruct_tokenizer.tokenizer
         self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._tools = set(tools)
+        self._stop = _StopBuffer(stop, include_stop=include_stop_str_in_output)
         self._mode = "content"
         self._name = ""
         self._reason_tail: list[str] = []
@@ -86,6 +133,36 @@ class StreamParser:
         self._mode = "arguments"
         self._name = ""
         out.append({"tool_calls": [{"index": len(self._calls) - 1, **call.as_openai()}]})
+
+    def _emit_content(self, s: str, out: list[dict]) -> None:
+        if not s:
+            return
+        if not self._text and not s.strip():
+            self._leading.append(s)
+            return
+        if self._leading:
+            s = "".join(self._leading) + s
+            self._leading.clear()
+        self._text.append(s)
+        out.append({"content": s})
+
+    def _finish_stop_match(self, out: list[dict]) -> None:
+        if self._leading and not self._calls:
+            lead = "".join(self._leading)
+            self._leading.clear()
+            self._text.append(lead)
+            out.append({"content": lead})
+        self.finish_reason = "stop"
+
+    def _finalize_stop(self, out: list[dict]) -> bool:
+        if self._mode != "content" or not self._stop.active:
+            return False
+        piece, hit = self._stop.feed("", final=True)
+        self._emit_content(piece, out)
+        if hit:
+            self._finish_stop_match(out)
+            return True
+        return False
 
     def _plain(self, s: str, out: list[dict]) -> None:
         if not s:
@@ -110,18 +187,17 @@ class StreamParser:
                 delta = "".join(self._reason_tail) + body
                 self._reason_tail.clear()
                 self._reasoning.append(delta)
-                out.append({"reasoning": delta})
+                out.append({"reasoning": delta, "reasoning_content": delta})
             if len(body) < len(s):
                 self._reason_tail.append(s[len(body):])
         else:
-            if not self._text and not s.strip():
-                self._leading.append(s)
-                return
-            if self._leading:
-                s = "".join(self._leading) + s
-                self._leading.clear()
-            self._text.append(s)
-            out.append({"content": s})
+            if self._stop.active:
+                piece, hit = self._stop.feed(s, final=False)
+                self._emit_content(piece, out)
+                if hit:
+                    self._finish_stop_match(out)
+            else:
+                self._emit_content(s, out)
 
     def _control(self, token: int, out: list[dict]) -> None:
         if token in (THINK, END_THINK):
@@ -154,12 +230,14 @@ class StreamParser:
         ended = False
         for i, token in enumerate(ids):
             if token in _CONTROL:
+                if token == EOS and (not finished or i + 1 != len(ids)):
+                    raise InvalidOutput("nonterminal EOS")
                 self._plain(self._utf8.decode(bytes(pending), final=True), out)
                 self._utf8.reset()
                 pending.clear()
+                if self.finish_reason is not None or self._finalize_stop(out):
+                    return out
                 if token == EOS:
-                    if not finished or i + 1 != len(ids):
-                        raise InvalidOutput("nonterminal EOS")
                     ended = True
                 else:
                     self._control(token, out)
@@ -169,9 +247,14 @@ class StreamParser:
                 if self._mode == "reasoning":
                     self.reasoning_tokens += 1
         self._plain(self._utf8.decode(bytes(pending), final=finished), out)
+        if self.finish_reason is not None:
+            return out
         if finished:
+            if self._finalize_stop(out):
+                return out
             if self._leading and not self._calls:
                 s = "".join(self._leading)
+                self._leading.clear()
                 self._text.append(s)
                 out.append({"content": s})
             if ended and self._mode == "name":
@@ -191,7 +274,70 @@ class StreamParser:
             raise RuntimeError("message requested before completion")
         response = {"role": "assistant", "content": "".join(self._text) or None}
         if self._reasoning:
-            response["reasoning"] = "".join(self._reasoning)
+            reasoning = "".join(self._reasoning)
+            response["reasoning"] = reasoning
+            response["reasoning_content"] = reasoning
         if self._calls:
             response["tool_calls"] = [call.as_openai() for call in self._calls]
         return response
+
+
+class TextStreamParser:
+    """Incremental Tekken v15 raw text decoder for /v1/completions with stop holdback."""
+
+    def __init__(self, tokenizer, stop: Iterable[str] = (), *,
+                 skip_special_tokens: bool = True, include_stop_str_in_output: bool = False):
+        check_tekken(tokenizer)
+        self._tok = tokenizer.instruct_tokenizer.tokenizer
+        self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._stop = _StopBuffer(stop, include_stop=include_stop_str_in_output)
+        self._skip_special = skip_special_tokens
+        self._text: list[str] = []
+        self.finish_reason: str | None = None
+        self.reasoning_tokens = 0
+
+    def _emit(self, raw: str, *, final: bool, out: list[str]) -> bool:
+        piece, hit = self._stop.feed(raw, final=final)
+        if piece:
+            self._text.append(piece)
+            out.append(piece)
+        if hit:
+            self.finish_reason = "stop"
+            return True
+        return False
+
+    def feed(self, ids: list[int], finished: bool) -> list[str]:
+        if self.finish_reason is not None:
+            raise InvalidOutput("output after completion")
+        out: list[str] = []
+        pending = bytearray()
+        ended = False
+        policy = SpecialTokenPolicy.IGNORE if self._skip_special else SpecialTokenPolicy.KEEP
+        for i, token in enumerate(ids):
+            if token == EOS:
+                if not finished or i + 1 != len(ids):
+                    raise InvalidOutput("nonterminal EOS")
+                ended = True
+                break
+            if self._skip_special and 0 <= token < self._tok.num_special_tokens:
+                if pending:
+                    raw = self._utf8.decode(bytes(pending), final=True)
+                    self._utf8.reset()
+                    pending.clear()
+                    if self._emit(raw, final=False, out=out):
+                        return out
+                continue
+            pending.extend(self._tok.id_to_byte_piece(token, special_token_policy=policy))
+        raw = self._utf8.decode(bytes(pending), final=finished or ended)
+        if ended:
+            self._utf8.reset()
+        if self._emit(raw, final=finished or ended, out=out):
+            return out
+        if finished:
+            self.finish_reason = "stop" if ended else "length"
+        return out
+
+    def text(self) -> str:
+        if self.finish_reason is None:
+            raise RuntimeError("text requested before completion")
+        return "".join(self._text)

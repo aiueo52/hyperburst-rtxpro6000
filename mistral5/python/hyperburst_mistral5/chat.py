@@ -16,18 +16,30 @@ from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from PIL import Image
 
 from .model_config import MODEL_ID, MODEL_NAME, tokenizer, verbatim
-from .parsing import EOS, InvalidOutput, StreamParser, check_tekken
+from .parsing import EOS, InvalidOutput, StreamParser, TextStreamParser, check_tekken
 _HISTORY_FIELDS = frozenset((
     "valid_proposals", "source_rounds", "source_displaced", "source_votes",
     "source_accepted", "source_deferred", "source_checked", "source_offmap", "source_offmap_hits",
 ))
 MAX_CONTEXT = 1 << 20
+VOCAB_SIZE = 262144
 MAX_IMAGES = 8
 MAX_PIXELS = 24_000_000
-_FIELDS = {
-    "model", "messages", "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort",
-    "stream", "stream_options", "max_tokens", "max_completion_tokens", "temperature", "top_p",
-    "min_p", "top_k", "seed", "n", "response_format", "stop", "logprobs", "return_token_ids", "user",
+_COMMON_FIELDS = {
+    "model", "stream", "stream_options", "max_tokens", "max_completion_tokens",
+    "temperature", "top_p", "min_p", "top_k", "seed", "n", "stop", "stop_token_ids",
+    "logprobs", "top_logprobs", "return_token_ids", "user", "extra_body",
+    "frequency_penalty", "presence_penalty", "repetition_penalty", "logit_bias",
+    "store", "metadata", "service_tier", "prompt_cache_key", "safety_identifier",
+    "skip_special_tokens", "spaces_between_special_tokens", "ignore_eos",
+    "include_stop_str_in_output",
+}
+_FIELDS = _COMMON_FIELDS | {
+    "messages", "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort",
+    "response_format", "chat_template_kwargs", "reasoning", "include_reasoning",
+}
+_COMPLETION_FIELDS = _COMMON_FIELDS | {
+    "prompt", "suffix", "echo", "best_of",
 }
 
 
@@ -46,10 +58,149 @@ def _number(value, name: str, high: float, *, positive=False) -> float:
     return float(value)
 
 
+def _top_p(value) -> float:
+    if type(value) not in (float, int) or not math.isfinite(value) or value > 1:
+        raise BadRequest("invalid top_p")
+    return 1.0 if value <= 0 else float(value)
+
+
 def _boolean(value, name: str) -> bool:
     if type(value) is not bool:
         raise BadRequest(f"{name} must be a boolean")
     return value
+
+
+def _parse_stop(value) -> tuple[str, ...]:
+    if value is None or value == "":
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, list) and len(value) <= 64 and all(isinstance(s, str) for s in value):
+        return tuple(dict.fromkeys(s for s in value if s))
+    raise BadRequest("stop must be a string or an array of up to 64 strings")
+
+
+def _unpack_spec(spec: dict, allowed: set[str]) -> dict:
+    if not isinstance(spec, dict):
+        raise BadRequest("expected a JSON object")
+    extra_body = spec.get("extra_body")
+    if extra_body is not None:
+        if not isinstance(extra_body, dict):
+            raise BadRequest("extra_body must be an object")
+        args = {k: v for k, v in extra_body.items() if v is not None}
+        for k, v in spec.items():
+            if k != "extra_body" and v is not None:
+                args[k] = v
+    else:
+        args = {k: v for k, v in spec.items() if v is not None}
+    unknown = sorted(args.keys() - allowed)
+    if unknown:
+        raise BadRequest("unsupported fields " + ", ".join(unknown))
+    return args
+
+
+def _requested_token_limit(args: dict) -> int | None:
+    mct = args.get("max_completion_tokens")
+    mt = args.get("max_tokens")
+    if mct is not None and type(mct) is not int:
+        raise BadRequest("max_completion_tokens must be an integer")
+    if mt is not None and type(mt) is not int:
+        raise BadRequest("max_tokens must be an integer")
+    if mct is not None and mct > 0:
+        limit = mct
+    elif mt is not None and mt > 0:
+        limit = mt
+    else:
+        return None
+    if limit >= MAX_CONTEXT:
+        raise BadRequest("invalid completion token limit")
+    return limit
+
+
+def _validate_common(args: dict, *, is_chat: bool) -> tuple[
+    str, tuple[str, ...], bool, bool, bool, bool, bool, int | None, dict
+]:
+    model = args.get("model", MODEL_ID)
+    if not isinstance(model, str) or not model.strip():
+        raise BadRequest("model must be a nonempty string")
+    if args.get("n", 1) != 1 or type(args.get("n", 1)) is not int:
+        raise BadRequest("only one choice per request is supported")
+    if is_chat:
+        if args.get("logprobs", False) is not False:
+            raise BadRequest("logprobs is unsupported")
+    else:
+        lp = args.get("logprobs", False)
+        if lp not in (False, 0) or (lp == 0 and type(lp) not in (int, bool)):
+            raise BadRequest("logprobs is unsupported")
+        if args.get("best_of", 1) != 1 or type(args.get("best_of", 1)) is not int:
+            raise BadRequest("only best_of=1 is supported")
+        if _boolean(args.get("echo", False), "echo"):
+            raise BadRequest("echo=true is unsupported")
+        suffix = args.get("suffix", "")
+        if not isinstance(suffix, str) or suffix:
+            raise BadRequest("suffix is unsupported")
+    top_lp = args.get("top_logprobs", 0)
+    if top_lp != 0 or type(top_lp) is not int:
+        raise BadRequest("top_logprobs is unsupported")
+    for pen in ("frequency_penalty", "presence_penalty"):
+        if pen in args:
+            val = args[pen]
+            if type(val) not in (int, float) or not math.isfinite(val) or not -2.0 <= val <= 2.0:
+                raise BadRequest(f"invalid {pen}")
+    if "repetition_penalty" in args:
+        rep = args["repetition_penalty"]
+        if type(rep) not in (int, float) or not math.isfinite(rep) or not 0.0 < rep <= 10.0:
+            raise BadRequest("invalid repetition_penalty")
+    if "logit_bias" in args and not isinstance(args["logit_bias"], dict):
+        raise BadRequest("logit_bias must be an object")
+    if "metadata" in args and not isinstance(args["metadata"], dict):
+        raise BadRequest("metadata must be an object")
+    if "store" in args:
+        _boolean(args["store"], "store")
+    for sk in ("user", "service_tier", "prompt_cache_key", "safety_identifier"):
+        if sk in args and not isinstance(args[sk], str):
+            raise BadRequest(f"{sk} must be a string")
+    if "spaces_between_special_tokens" in args:
+        _boolean(args["spaces_between_special_tokens"], "spaces_between_special_tokens")
+    if _boolean(args.get("ignore_eos", False), "ignore_eos"):
+        raise BadRequest("ignore_eos=true is unsupported")
+    if "stop_token_ids" in args:
+        st_ids = args["stop_token_ids"]
+        if not isinstance(st_ids, list) or any(type(x) is not int or x != EOS for x in st_ids):
+            raise BadRequest("custom stop_token_ids are unsupported; use stop strings")
+    stop = _parse_stop(args.get("stop"))
+    skip_special = _boolean(args.get("skip_special_tokens", True), "skip_special_tokens")
+    include_stop = _boolean(args.get("include_stop_str_in_output", False), "include_stop_str_in_output")
+    stream = _boolean(args.get("stream", False), "stream")
+    opts = args.get("stream_options", {})
+    if (not isinstance(opts, dict)
+            or set(opts) - {"include_usage", "continuous_usage_stats"}
+            or (opts and not stream)):
+        raise BadRequest("invalid stream_options")
+    if "continuous_usage_stats" in opts:
+        _boolean(opts["continuous_usage_stats"], "continuous_usage_stats")
+    include_usage = _boolean(opts.get("include_usage", False), "include_usage")
+    return_ids = _boolean(args.get("return_token_ids", False), "return_token_ids")
+    requested_limit = _requested_token_limit(args)
+    seed = args["seed"] if "seed" in args else secrets.randbits(64)
+    if type(seed) is not int or not 0 <= seed < 2**64:
+        raise BadRequest("seed must be an unsigned 64-bit integer")
+    params = {
+        "temperature": _number(args.get("temperature", 1), "temperature", 2),
+        "top_p": _top_p(args.get("top_p", 1)),
+        "min_p": _number(args.get("min_p", 0.005), "min_p", 1),
+        "seed": seed,
+        "eos_token": EOS,
+    }
+    if "top_k" in args:
+        k = args["top_k"]
+        if type(k) is not int or not 0 <= k <= VOCAB_SIZE:
+            raise BadRequest("top_k must be an integer from 0 through 262144")
+        params["top_k"] = k
+    return (
+        model, stop, stream, include_usage, return_ids,
+        skip_special, include_stop, requested_limit, params,
+    )
 
 
 def _check_messages(messages: list[dict]) -> int:
@@ -108,6 +259,9 @@ class Chat:
     stream: bool
     include_usage: bool
     return_token_ids: bool
+    stop: tuple[str, ...] = ()
+    skip_special_tokens: bool = True
+    include_stop_str_in_output: bool = False
 
 
 class Service:
@@ -126,54 +280,61 @@ class Service:
         self._prompts = OrderedDict()
         self.created = int(time.time())
 
+    def _context_budget(self) -> int:
+        raw = getattr(self.engine, "max_context_tokens", MAX_CONTEXT)
+        if type(raw) is int and 0 < raw <= MAX_CONTEXT:
+            return raw
+        return MAX_CONTEXT
+
+    def _resolve_limit(self, ids: list[int], requested_limit: int | None) -> int:
+        budget = self._context_budget()
+        if not ids or len(ids) >= budget:
+            raise BadRequest("prompt exceeds configured context token limit")
+        if requested_limit is None:
+            return budget - len(ids)
+        if len(ids) + requested_limit > MAX_CONTEXT:
+            raise BadRequest("prompt and completion exceed the 1,048,576 token limit")
+        return requested_limit
+
     def prepare(self, spec: dict) -> Chat:
-        if not isinstance(spec, dict):
-            raise BadRequest("expected a JSON object")
-        args = {k: v for k, v in spec.items() if v is not None}
-        unknown = sorted(args.keys() - _FIELDS)
-        if unknown:
-            raise BadRequest("unsupported fields " + ", ".join(unknown))
-        model = args.get("model", MODEL_ID)
-        if model not in (MODEL_ID, MODEL_NAME, "hyperburst-mistral-5-nano", "hyperburst-mistral5"):
-            raise UnknownModel(f"serve requests with model {MODEL_ID}")
-        effort = args.get("reasoning_effort", "high")
-        if effort not in ("none", "low", "high", "max"):
-            raise BadRequest("reasoning_effort must be none, low, high or max")
-        if args.get("n", 1) != 1 or type(args.get("n", 1)) is not int:
-            raise BadRequest("only one choice per request is supported")
+        args = _unpack_spec(spec, _FIELDS)
+        (
+            model, stop, stream, include_usage, return_ids,
+            skip_special, include_stop, requested_limit, params,
+        ) = _validate_common(args, is_chat=True)
         if args.get("response_format", {"type": "text"}) != {"type": "text"}:
             raise BadRequest("only text response_format is supported")
-        if args.get("stop") is not None or args.get("logprobs", False) is not False:
-            raise BadRequest("custom stop sequences and logprobs are unsupported")
-        if args.get("parallel_tool_calls", True) is not True:
-            raise BadRequest("parallel_tool_calls=false requires constrained decoding")
+        if "parallel_tool_calls" in args:
+            _boolean(args["parallel_tool_calls"], "parallel_tool_calls")
+        if "include_reasoning" in args:
+            _boolean(args["include_reasoning"], "include_reasoning")
         if args.get("tool_choice", "auto") not in ("auto", "none"):
             raise BadRequest("tool_choice must be auto or none")
-        stream = _boolean(args.get("stream", False), "stream")
-        opts = args.get("stream_options", {})
-        if not isinstance(opts, dict) or set(opts) - {"include_usage"} or (opts and not stream):
-            raise BadRequest("invalid stream_options")
-        include_usage = _boolean(opts.get("include_usage", False), "include_usage")
-        return_ids = _boolean(args.get("return_token_ids", False), "return_token_ids")
-        limit = args.get("max_completion_tokens", args.get("max_tokens", 256))
-        if (type(limit) is not int or not 0 < limit < MAX_CONTEXT or
-                ("max_tokens" in args and (type(args["max_tokens"]) is not int or
-                                            limit != args["max_tokens"]))):
-            raise BadRequest("invalid or conflicting completion token limits")
-        seed = args["seed"] if "seed" in args else secrets.randbits(64)
-        if type(seed) is not int or not 0 <= seed < 2**64:
-            raise BadRequest("seed must be an unsigned 64-bit integer")
-        params = {
-            "temperature": _number(args.get("temperature", 1), "temperature", 2),
-            "top_p": _number(args.get("top_p", 1), "top_p", 1, positive=True),
-            "min_p": _number(args.get("min_p", 0.005), "min_p", 1),
-            "max_new_tokens": limit, "seed": seed, "eos_token": EOS,
-        }
-        if "top_k" in args:
-            k = args["top_k"]
-            if type(k) is not int or not 0 <= k <= 262144:
-                raise BadRequest("top_k must be an integer from 0 through 262144")
-            params["top_k"] = k
+        effort = args.get("reasoning_effort")
+        if "reasoning" in args:
+            r_obj = args["reasoning"]
+            if not isinstance(r_obj, dict):
+                raise BadRequest("reasoning must be an object")
+            if effort is None and r_obj.get("effort") is not None:
+                effort = r_obj["effort"]
+        if "chat_template_kwargs" in args:
+            ckw = args["chat_template_kwargs"]
+            if not isinstance(ckw, dict):
+                raise BadRequest("chat_template_kwargs must be an object")
+            if effort is None and ckw.get("reasoning_effort") is not None:
+                effort = ckw["reasoning_effort"]
+            if "enable_thinking" in ckw and ckw["enable_thinking"] is not None:
+                if not _boolean(ckw["enable_thinking"], "enable_thinking"):
+                    effort = "none"
+            elif "thinking" in ckw and ckw["thinking"] is not None:
+                if not _boolean(ckw["thinking"], "thinking"):
+                    effort = "none"
+        if effort is None:
+            effort = "high"
+        if effort == "medium":
+            effort = "high"
+        if effort not in ("none", "low", "high", "max"):
+            raise BadRequest("reasoning_effort must be none, low, high or max")
         tools = args.get("tools", [])
         if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
             raise BadRequest("tools must be an array of function specifications")
@@ -222,8 +383,7 @@ class Service:
         # Close an empty reasoning span using the model control tokens.
         if effort == "none":
             ids.extend((34, 35))
-        if not ids or len(ids) + limit > MAX_CONTEXT:
-            raise BadRequest("prompt and completion exceed the 1,048,576 token limit")
+        params["max_new_tokens"] = self._resolve_limit(ids, requested_limit)
         if n_images:
             with self._vision_lock:
                 if self._tower is None:
@@ -231,20 +391,67 @@ class Service:
                     self._tower = Pixtral(self.vision)
                 pos, raw = self._tower.project(ids, encoded.images)
             params.update(image_positions=pos, image_bf16=raw)
-        return Chat(model, ids, params, names, effort, stream, include_usage, return_ids)
+        return Chat(
+            model, ids, params, names, effort, stream, include_usage, return_ids,
+            stop=stop, skip_special_tokens=skip_special, include_stop_str_in_output=include_stop,
+        )
 
-    def start(self, spec: dict):
-        chat = self.prepare(spec)
-        budget = getattr(self.engine, "max_context_tokens", MAX_CONTEXT)
-        if isinstance(budget, int) and len(chat.prompts) < budget:
-            chat.params["max_new_tokens"] = min(chat.params["max_new_tokens"], budget - len(chat.prompts))
+    def prepare_completion(self, spec: dict) -> Chat:
+        args = _unpack_spec(spec, _COMPLETION_FIELDS)
+        (
+            model, stop, stream, include_usage, return_ids,
+            skip_special, include_stop, requested_limit, params,
+        ) = _validate_common(args, is_chat=False)
+        if "prompt" not in args:
+            raise BadRequest("prompt is required")
+        prompt = args["prompt"]
+        tk = self.tokenizer.instruct_tokenizer.tokenizer
+        if isinstance(prompt, str):
+            ids = list(tk.encode(prompt, bos=True, eos=False))
+        elif isinstance(prompt, list) and len(prompt) == 1 and isinstance(prompt[0], str):
+            ids = list(tk.encode(prompt[0], bos=True, eos=False))
+        elif isinstance(prompt, list) and prompt and all(type(x) is int for x in prompt):
+            if any(not 0 <= x < VOCAB_SIZE for x in prompt):
+                raise BadRequest("invalid Tekken token ID in prompt")
+            ids = list(prompt)
+        elif (isinstance(prompt, list) and len(prompt) == 1
+              and isinstance(prompt[0], list) and prompt[0]
+              and all(type(x) is int for x in prompt[0])):
+            if any(not 0 <= x < VOCAB_SIZE for x in prompt[0]):
+                raise BadRequest("invalid Tekken token ID in prompt")
+            ids = list(prompt[0])
+        elif (isinstance(prompt, list) and len(prompt) > 1
+              and (all(isinstance(x, str) for x in prompt)
+                   or all(isinstance(x, list) for x in prompt))):
+            raise BadRequest("batch prompts with multiple entries are unsupported; submit concurrent requests")
+        else:
+            raise BadRequest("prompt must be a string, token ID array, or single-element prompt array")
+        params["max_new_tokens"] = self._resolve_limit(ids, requested_limit)
+        return Chat(
+            model, ids, params, (), "none", stream, include_usage, return_ids,
+            stop=stop, skip_special_tokens=skip_special, include_stop_str_in_output=include_stop,
+        )
+
+    def _submit(self, chat: Chat):
+        budget = self._context_budget()
+        if len(chat.prompts) >= budget:
+            raise BadRequest("request exceeds configured page budget")
+        chat.params["max_new_tokens"] = min(chat.params["max_new_tokens"], budget - len(chat.prompts))
         try:
             ticket = self.engine.submit(chat.prompts, **chat.params)
         except ValueError as e:
             raise BadRequest(str(e)) from e
         # The native copy owns the image data throughout prefill.
         chat.params.pop("image_bf16", None)
-        return Completion(self.tokenizer, chat, ticket)
+        return ticket
+
+    def start(self, spec: dict):
+        chat = self.prepare(spec)
+        return Completion(self.tokenizer, chat, self._submit(chat))
+
+    def start_completion(self, spec: dict):
+        comp = self.prepare_completion(spec)
+        return TextCompletion(self.tokenizer, comp, self._submit(comp))
 
 
 class Completion:
@@ -254,7 +461,9 @@ class Completion:
         self.tok = tok
         self.chat = chat
         self.ticket = ticket
-        self.parser = StreamParser(tok, chat.tools)
+        self.parser = StreamParser(
+            tok, chat.tools, chat.stop, include_stop_str_in_output=chat.include_stop_str_in_output,
+        )
         self.meta = {"id": "chatcmpl-" + secrets.token_hex(16), "created": int(time.time()),
                      "model": chat.model}
         self.ids: list[int] = []
@@ -295,6 +504,15 @@ class Completion:
                     self.counters[k] = self.counters.get(k, 0) + getattr(delta, k, 0)
         return self.parser.feed(ids, delta.finished)
 
+    def _drain_sync(self, disconnect_fd: int) -> None:
+        if not self.chat.stop:
+            self._consume(self.ticket.collect(disconnect_fd=disconnect_fd))
+            return
+        while self.parser.finish_reason is None:
+            self._consume(self.ticket.next(disconnect_fd=disconnect_fd))
+        if not self.received_final:
+            self.ticket.cancel()
+
     def _usage(self) -> dict:
         p, n = len(self.chat.prompts), len(self.ids)
         return {"prompt_tokens": p, "completion_tokens": n, "total_tokens": p + n,
@@ -317,7 +535,7 @@ class Completion:
         return response
 
     def result(self, disconnect_fd=-1) -> dict:
-        self._consume(self.ticket.collect(disconnect_fd=disconnect_fd))
+        self._drain_sync(disconnect_fd)
         choice = {"index": 0, "message": self.parser.message(),
                   "finish_reason": self.parser.finish_reason, "logprobs": None}
         response = {**self.meta, "object": "chat.completion", "choices": [choice],
@@ -338,7 +556,60 @@ class Completion:
         while self.parser.finish_reason is None:
             for delta in self._consume(self.ticket.next(disconnect_fd=disconnect_fd)):
                 yield chunk(delta)
+        if not self.received_final:
+            self.ticket.cancel()
         final = chunk({}, self.parser.finish_reason)
+        self._evidence(final, final["choices"][0])
+        yield final
+        if self.chat.include_usage:
+            yield {**header, "choices": [], "usage": self._usage()}
+
+
+class TextCompletion(Completion):
+    """Raw untemplated OpenAI /v1/completions stream and synchronous collector."""
+
+    def __init__(self, tok, chat: Chat, ticket):
+        self.tok = tok
+        self.chat = chat
+        self.ticket = ticket
+        self.parser = TextStreamParser(
+            tok, chat.stop, skip_special_tokens=chat.skip_special_tokens,
+            include_stop_str_in_output=chat.include_stop_str_in_output,
+        )
+        self.meta = {"id": "cmpl-" + secrets.token_hex(16), "created": int(time.time()),
+                     "model": chat.model}
+        self.ids: list[int] = []
+        self.received_final = False
+        self.counters = {"rounds": 0, "proposed": 0, "accepted": 0}
+
+    def _usage(self) -> dict:
+        p, n = len(self.chat.prompts), len(self.ids)
+        return {"prompt_tokens": p, "completion_tokens": n, "total_tokens": p + n}
+
+    def result(self, disconnect_fd=-1) -> dict:
+        self._drain_sync(disconnect_fd)
+        choice = {"text": self.parser.text(), "index": 0, "logprobs": None,
+                  "finish_reason": self.parser.finish_reason}
+        response = {**self.meta, "object": "text_completion", "choices": [choice],
+                    "usage": self._usage()}
+        self._evidence(response, choice)
+        return response
+
+    def events(self, disconnect_fd=-1):
+        header = {**self.meta, "object": "text_completion"}
+        if self.chat.include_usage:
+            header["usage"] = None
+
+        def chunk(text: str, finish: str | None = None) -> dict:
+            return {**header, "choices": [{"text": text, "index": 0, "logprobs": None,
+                                          "finish_reason": finish}]}
+
+        while self.parser.finish_reason is None:
+            for piece in self._consume(self.ticket.next(disconnect_fd=disconnect_fd)):
+                yield chunk(piece)
+        if not self.received_final:
+            self.ticket.cancel()
+        final = chunk("", self.parser.finish_reason)
         self._evidence(final, final["choices"][0])
         yield final
         if self.chat.include_usage:

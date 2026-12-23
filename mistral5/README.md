@@ -62,7 +62,7 @@ python3 -m hyperburst_mistral5.server --precision hyper
 python3 -m hyperburst_mistral5.server --precision normal
 ```
 
-### 3. Send an OpenAI Chat Request
+### 3. Send an OpenAI Chat or Text Completion Request
 
 ```bash
 curl -s http://127.0.0.1:8000/v1/chat/completions \
@@ -71,12 +71,16 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
     "model": "mistralai/NemoChonk-Nano-95B-A7B-Preview",
     "reasoning_effort": "high",
     "temperature": 0.0,
-    "max_completion_tokens": 1024,
     "messages": [{"role": "user", "content": "Prove that there are infinitely many primes."}]
   }' | python3 -m json.tool
 ```
 
-> **Security note:** `hyperburst_mistral5.server` restricts `--host` to `127.0.0.1` or `localhost` and serves unauthenticated inference endpoints (`POST /v1/chat/completions`, `GET /v1/models`, `GET /health`, `GET /stats`). Do not expose it to untrusted networks without an authenticating reverse proxy.
+- **OpenAI / vLLM / Benchmark Harness Compatibility**:
+  - `POST /v1/chat/completions` emits both `reasoning_content` and `reasoning` (in JSON and SSE deltas), unpacks `extra_body` and `chat_template_kwargs` (including `enable_thinking: false` → `reasoning_effort="none"`), accepts any non-empty `model` alias or local checkpoint path, and evaluates `stop` sequences strictly on visible `content` after `[/THINK]` with streaming prefix holdback.
+  - `POST /v1/completions` serves untemplated raw `bos=True` base completions (`str`, `list[int]`, or 1-item `list[str]` / `list[list[int]]`) with `stop` holdback and streaming SSE for `lm-eval` (`local-completions`), `evalplus`, and MBPP / HumanEval harnesses.
+  - When `max_tokens` / `max_completion_tokens` is omitted or `<= 0` (e.g. `-1`), generation defaults to the full remaining context budget `min(1,048,576, page_count * 64) - prompt_tokens` (allocating KV pages lazily on demand).
+
+> **Security note:** `hyperburst_mistral5.server` restricts `--host` to `127.0.0.1` or `localhost` and serves unauthenticated inference endpoints (`POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, `GET /health`, `GET /stats`). Do not expose it to untrusted networks without an authenticating reverse proxy.
 
 ---
 

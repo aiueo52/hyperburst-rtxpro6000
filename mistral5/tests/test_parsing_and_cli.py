@@ -20,7 +20,9 @@ def reconstruct(events):
     content, reasoning, calls = "", "", []
     for event in events:
         content += event.get("content", "")
-        reasoning += event.get("reasoning", "")
+        if "reasoning" in event or "reasoning_content" in event:
+            assert event.get("reasoning") == event.get("reasoning_content")
+        reasoning += event.get("reasoning_content", "")
         for part in event.get("tool_calls", []):
             i = part["index"]
             if "id" in part:
@@ -35,6 +37,7 @@ def reconstruct(events):
     message = {"role": "assistant", "content": content or None}
     if reasoning:
         message["reasoning"] = reasoning
+        message["reasoning_content"] = reasoning
     if calls:
         message["tool_calls"] = calls
     return message
@@ -87,7 +90,56 @@ def test_unicode_byte_fallback_across_every_delta(tok):
     p = StreamParser(tok)
     events = [e for token in [34, *ids, 35, *ids] for e in p.feed([token], False)]
     events.extend(p.feed([2], True))
-    assert p.message() == reconstruct(events) == {"role": "assistant", "content": text, "reasoning": text}
+    assert p.message() == reconstruct(events) == {
+        "role": "assistant",
+        "content": text,
+        "reasoning": text,
+        "reasoning_content": text,
+    }
+
+
+def test_stop_holdback_ignores_thinking_and_matches_every_split(tok):
+    from hyperburst_mistral5.parsing import TextStreamParser
+
+    stops = ["\nclass", "\ndef", "\n#", "\nif", "\nprint", "```"]
+    thought = "Plan:\ndef helper(x):\n    return x\n```python\npass\n```\n"
+    answer_before = "def add(a, b):\n    return a + b\n"
+    answer_after = "\ndef next_example():\n    print(99)\n"
+    seq = [34, *encode(tok, thought), 35, *encode(tok, answer_before + answer_after), 9, 2]
+
+    # Single-shot and every two-way / single-token split must emit identical visible content
+    # without ever triggering on \ndef or ``` inside [THINK]..[/THINK] or leaking the stop string.
+    for split in range(1, len(seq)):
+        p = StreamParser(tok, stop=stops)
+        parts = p.feed(seq[:split], False)
+        if p.finish_reason is None:
+            parts.extend(p.feed(seq[split:], True))
+        msg = p.message()
+        assert p.finish_reason == "stop"
+        assert msg["reasoning"] == msg["reasoning_content"] == thought.rstrip()
+        assert msg["content"] == answer_before
+        assert reconstruct(parts) == msg
+
+    # Token-by-token streaming never leaks a single character of any stop prefix past the cut.
+    p_tok = StreamParser(tok, stop=stops)
+    streamed = []
+    for t in seq:
+        streamed.extend(p_tok.feed([t], t == 2))
+        if p_tok.finish_reason is not None:
+            break
+    assert p_tok.finish_reason == "stop"
+    assert reconstruct(streamed)["content"] == answer_before
+
+    # Overlapping prefix holdback ("abcdef" vs "bc") must agree across all chunk boundaries.
+    for body, expected in (("0123abcdef99", "0123"), ("0123abczzz", "0123a"), ("0123abc", "0123a")):
+        raw_ids = [*encode(tok, body), 2]
+        for split in range(1, len(raw_ids)):
+            tp = TextStreamParser(tok, stop=["abcdef", "bc"])
+            emitted = "".join(tp.feed(raw_ids[:split], False))
+            if tp.finish_reason is None:
+                emitted += "".join(tp.feed(raw_ids[split:], True))
+            assert tp.finish_reason == "stop"
+            assert emitted == tp.text() == expected
 
 
 def test_unclosed_and_repeated_think_markers(tok):

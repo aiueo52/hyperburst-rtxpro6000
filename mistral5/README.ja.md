@@ -62,7 +62,12 @@ python3 -m hyperburst_mistral5.server --precision hyper
 python3 -m hyperburst_mistral5.server --precision normal
 ```
 
-> **セキュリティ注意:** `hyperburst_mistral5.server` は `--host` を `127.0.0.1` / `localhost` に制限しており、推論エンドポイントに認証はありません。信頼できないネットワークへ公開する場合は必ず認証プロキシを前段に置いてください。
+- **OpenAI / vLLM / ベンチマークハーネス互換仕様**:
+  - `POST /v1/chat/completions` は `reasoning_content` と `reasoning` を両方出力（JSON / SSE 共通）し、`extra_body` / `chat_template_kwargs`（`enable_thinking: false` → `reasoning_effort="none"` 等）の展開、任意の `model` 名・ローカルパス指定、および `[/THINK]` 終了後の可視 `content` 区間に対する `stop` シーケンス切断（SSE 部分一致ホールドバック付き）に対応しています。
+  - `POST /v1/completions` はチャットテンプレート無しの生テキスト補完（`bos=True`、`str` / `list[int]` / 単一要素配列、`stop` ホールドバック＆SSE 対応）を提供し、`lm-eval`（`local-completions`）や `evalplus`、MBPP / HumanEval ハーネスをそのまま実行できます。
+  - `max_tokens` / `max_completion_tokens` 未指定時（または `-1` 等の `<= 0` 指定時）は、コンテキスト残量上限 `min(1,048,576, page_count * 64) - prompt_tokens` が自動設定されます（物理 KV ページは生成に応じたオンデマンド確保）。
+
+> **セキュリティ注意:** `hyperburst_mistral5.server` は `--host` を `127.0.0.1` / `localhost` に制限しており、推論エンドポイント（`POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, `GET /health`, `GET /stats`）に認証はありません。信頼できないネットワークへ公開する場合は必ず認証プロキシを前段に置いてください。
 
 ---
 
