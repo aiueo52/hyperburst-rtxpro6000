@@ -374,15 +374,7 @@ cudaError_t run(const bf* shortcut,Hbm5Mx8 input,const Hbm5MoeWeights& w,
             return std::min(Rows*top,live>0 ? plan.k_root+(live-1)*plan.k_spec : 0);
         }
         if(plan.tree_width==0 && plan.k_root==6) return Rows*6;
-        if(plan.reuse>=2) return Rows*top;
-        const int spec=std::max(3,plan.k_spec);
-        const int leaf=std::max(3,plan.leaf_cap ? plan.leaf_cap : plan.k_spec);
-        int sum=0;
-        for(int w=0;w<Rows;++w) {
-            const int r=plan.tree_width>1 ? (w%plan.tree_width) : w;
-            sum+=(r==0) ? plan.k_root : (r>=3 ? leaf : spec);
-        }
-        return std::min(Rows*top,sum);
+        return std::min(Rows*top,plan.k_root+(Rows-1)*plan.k_spec);
     };
     const int bound=std::min(max_routes(),experts);
     if constexpr(Rows==4)
