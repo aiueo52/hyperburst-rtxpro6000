@@ -81,6 +81,7 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
   - `POST /v1/chat/completions` emits both `reasoning_content` and `reasoning` (in JSON and SSE deltas), unpacks `extra_body` and `chat_template_kwargs` (including `enable_thinking: false` → `reasoning_effort="none"`), accepts any non-empty `model` alias or local checkpoint path, and evaluates `stop` sequences strictly on visible `content` after `[/THINK]` with streaming prefix holdback.
   - `POST /v1/completions` serves untemplated raw `bos=True` base completions (`str`, `list[int]`, or 1-item `list[str]` / `list[list[int]]`) with `stop` holdback and streaming SSE for `lm-eval` (`local-completions`), `evalplus`, and MBPP / HumanEval harnesses.
   - When `max_tokens` / `max_completion_tokens` is omitted or `<= 0` (e.g. `-1`), generation defaults to the full remaining context budget `min(1,048,576, page_count * 64) - prompt_tokens` (allocating KV pages lazily on demand).
+  - Automatic thinking budget & loop protection (`--answer-room auto`, plus per-request `answer_room`, `thinking_token_budget`, and `reasoning_budget_tokens`): reserves answer tokens when an explicit `max_tokens` / `max_completion_tokens` cap is supplied and closes degenerate `[THINK]` repetition/rumination loops via prefix-cached `[/THINK]` continuation (`--answer-room 0` disables automatic budget reservation).
 
 > **Security note:** `hyperburst_mistral5.server` restricts `--host` to `127.0.0.1` or `localhost` and serves unauthenticated inference endpoints (`POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, `GET /health`, `GET /stats`). Do not expose it to untrusted networks without an authenticating reverse proxy.
 
@@ -131,6 +132,7 @@ Public 5-suite Frontier benchmarks (`1,334/1,334` completed trials, `0` errors) 
 | `--drafter-overlay DIR` | auto `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | Explicit drafter overlay directory (e.g. `./overlays/mtp_dual_d8`), OR a mode name (`stock`, `d6`, `litetree`, `d8`, `litetree_v2`, paired with `--drafter-path ./overlays/mtp_dual_d8`). |
 | `--loop-overlay DIR` | auto `hyperloop` (`--mode hyperloop`) | Explicit loop bridge directory, `default`/`hyperloop`, or `none` (zero-gate two-pass). |
 | `--vision {cpu,cuda,off}` | `cpu` | Optional 30-layer Pixtral inline base64 image encoder placement. |
+| `--answer-room {auto,N}` | `auto` | Reserve answer tokens after `[/THINK]` on explicit `max_tokens` caps and cap runaway `[THINK]` traces (`0` disables automatic budget reservation). |
 
 ### Reproducing Non-Default Benchmark Variants
 

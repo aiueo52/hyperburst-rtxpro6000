@@ -16,7 +16,7 @@ from mistral_common.protocol.instruct.request import ChatCompletionRequest
 from PIL import Image
 
 from .model_config import MODEL_ID, MODEL_NAME, tokenizer, verbatim
-from .parsing import EOS, InvalidOutput, StreamParser, TextStreamParser, check_tekken
+from .parsing import END_THINK, EOS, InvalidOutput, StreamParser, THINK, TOOL, TextStreamParser, check_tekken
 _HISTORY_FIELDS = frozenset((
     "valid_proposals", "source_rounds", "source_displaced", "source_votes",
     "source_accepted", "source_deferred", "source_checked", "source_offmap", "source_offmap_hits",
@@ -25,6 +25,7 @@ MAX_CONTEXT = 1 << 20
 VOCAB_SIZE = 262144
 MAX_IMAGES = 8
 MAX_PIXELS = 24_000_000
+_DEFAULT_THINK_BUDGET = {"low": 4096, "high": 16384, "max": 63488}
 _COMMON_FIELDS = {
     "model", "stream", "stream_options", "max_tokens", "max_completion_tokens",
     "temperature", "top_p", "min_p", "top_k", "seed", "n", "stop", "stop_token_ids",
@@ -37,6 +38,7 @@ _COMMON_FIELDS = {
 _FIELDS = _COMMON_FIELDS | {
     "messages", "tools", "tool_choice", "parallel_tool_calls", "reasoning_effort",
     "response_format", "chat_template_kwargs", "reasoning", "include_reasoning",
+    "thinking_token_budget", "reasoning_budget_tokens", "answer_room",
 }
 _COMPLETION_FIELDS = _COMMON_FIELDS | {
     "prompt", "suffix", "echo", "best_of",
@@ -115,6 +117,27 @@ def _requested_token_limit(args: dict) -> int | None:
     if limit >= MAX_CONTEXT:
         raise BadRequest("invalid completion token limit")
     return limit
+
+
+def parse_answer_room(value) -> str | int:
+    if value == "auto":
+        return "auto"
+    if type(value) is int and 0 <= value < MAX_CONTEXT:
+        return value
+    raise BadRequest("answer_room must be 'auto' or a non-negative integer")
+
+
+def _parse_thinking_budget(args: dict) -> int | None:
+    tb = args.get("thinking_token_budget")
+    rb = args.get("reasoning_budget_tokens")
+    if tb is not None and (type(tb) is not int or tb < -1 or tb >= MAX_CONTEXT):
+        raise BadRequest("thinking_token_budget must be an integer >= -1")
+    if rb is not None and (type(rb) is not int or rb < -1 or rb >= MAX_CONTEXT):
+        raise BadRequest("reasoning_budget_tokens must be an integer >= -1")
+    raw = tb if tb is not None else rb
+    if raw is None:
+        return None
+    return 0 if raw <= 0 else raw
 
 
 def _validate_common(args: dict, *, is_chat: bool) -> tuple[
@@ -274,14 +297,20 @@ class Chat:
     stop: tuple[str, ...] = ()
     skip_special_tokens: bool = True
     include_stop_str_in_output: bool = False
+    think_budget: int | None = None
+    watch_thinking: bool = False
 
 
 class Service:
     """Tokenization and optional image projection only, with no generation callbacks."""
 
-    def __init__(self, engine, *, vision: str = "cpu", tok=None):
+    def __init__(self, engine, *, vision: str = "cpu", tok=None, answer_room: str | int = "auto"):
         if vision not in ("cpu", "cuda", "off"):
             raise ValueError("invalid vision mode")
+        try:
+            self.answer_room = parse_answer_room(answer_room)
+        except BadRequest as e:
+            raise ValueError(str(e)) from e
         self.engine = engine
         self.tokenizer = tok if tok is not None else tokenizer()
         check_tekken(self.tokenizer)
@@ -307,6 +336,45 @@ class Service:
         if len(ids) + requested_limit > MAX_CONTEXT:
             raise BadRequest("prompt and completion exceed the 1,048,576 token limit")
         return requested_limit
+
+    def _resolve_think_guard(
+        self,
+        args: dict,
+        *,
+        effort: str,
+        return_ids: bool,
+        requested_limit: int | None,
+        max_new: int,
+    ) -> tuple[int | None, bool]:
+        req_budget = _parse_thinking_budget(args)
+        room = parse_answer_room(args["answer_room"]) if "answer_room" in args else self.answer_room
+        if effort == "none":
+            return None, False
+        explicit = (
+            "thinking_token_budget" in args
+            or "reasoning_budget_tokens" in args
+            or "answer_room" in args
+        )
+        if return_ids and not explicit:
+            return None, False
+        if req_budget == 0:
+            return None, True
+        candidates: list[int] = []
+        if req_budget is not None and req_budget > 0:
+            candidates.append(req_budget)
+        if room == "auto":
+            if requested_limit is not None and max_new >= 128:
+                reserve = min(max(512, max_new // 4), max_new // 2, 2048)
+                candidates.append(max(1, max_new - reserve))
+            if req_budget is None:
+                ceiling = _DEFAULT_THINK_BUDGET[effort]
+                if max_new > ceiling + 64:
+                    candidates.append(ceiling)
+        elif isinstance(room, int) and room > 0 and max_new > 1:
+            candidates.append(max(1, max_new - room))
+        if not candidates or max_new <= 2:
+            return None, True
+        return min(min(candidates), max_new - 2), True
 
     def prepare(self, spec: dict) -> Chat:
         args = _unpack_spec(spec, _FIELDS)
@@ -396,6 +464,13 @@ class Service:
         if effort == "none":
             ids.extend((34, 35))
         params["max_new_tokens"] = self._resolve_limit(ids, requested_limit)
+        think_budget, watch_thinking = self._resolve_think_guard(
+            args,
+            effort=effort,
+            return_ids=return_ids,
+            requested_limit=requested_limit,
+            max_new=params["max_new_tokens"],
+        )
         if n_images:
             with self._vision_lock:
                 if self._tower is None:
@@ -409,6 +484,7 @@ class Service:
         return Chat(
             model, ids, params, names, effort, stream, include_usage, return_ids,
             stop=stop, skip_special_tokens=skip_special, include_stop_str_in_output=include_stop,
+            think_budget=think_budget, watch_thinking=watch_thinking,
         )
 
     def prepare_completion(self, spec: dict) -> Chat:
@@ -452,6 +528,11 @@ class Service:
         if len(chat.prompts) >= budget:
             raise BadRequest("request exceeds configured page budget")
         chat.params["max_new_tokens"] = min(chat.params["max_new_tokens"], budget - len(chat.prompts))
+        if chat.think_budget is not None:
+            if chat.params["max_new_tokens"] <= 2:
+                chat.think_budget = None
+            elif chat.think_budget > chat.params["max_new_tokens"] - 2:
+                chat.think_budget = chat.params["max_new_tokens"] - 2
         try:
             ticket = self.engine.submit(chat.prompts, **chat.params)
         except ValueError as e:
@@ -460,9 +541,26 @@ class Service:
         chat.params.pop("image_bf16", None)
         return ticket
 
+    def _submit_continuation(self, prompts: list[int], params: dict):
+        budget = self._context_budget()
+        if len(prompts) >= budget:
+            raise BadRequest("request exceeds configured page budget")
+        run_params = {**params, "max_new_tokens": min(params["max_new_tokens"], budget - len(prompts))}
+        try:
+            return self.engine.submit(prompts, **run_params)
+        except ValueError as e:
+            raise BadRequest(str(e)) from e
+
     def start(self, spec: dict):
         chat = self.prepare(spec)
-        return Completion(self.tokenizer, chat, self._submit(chat))
+        image_bf16 = chat.params.get("image_bf16") if (chat.watch_thinking or chat.think_budget is not None) else None
+        return Completion(
+            self.tokenizer,
+            chat,
+            self._submit(chat),
+            submit_continuation=self._submit_continuation,
+            image_bf16=image_bf16,
+        )
 
     def start_completion(self, spec: dict):
         comp = self.prepare_completion(spec)
@@ -472,14 +570,19 @@ class Service:
 class Completion:
     """Only the HTTP client drains native results. A slow client never paces the engine."""
 
-    def __init__(self, tok, chat: Chat, ticket):
+    def __init__(self, tok, chat: Chat, ticket, *, submit_continuation=None, image_bf16=None):
         self.tok = tok
         self.chat = chat
         self.ticket = ticket
+        self._submit_continuation = submit_continuation
+        self._image_bf16 = image_bf16
+        self._think_closed_early = False
         self.parser = StreamParser(
             tok, chat.tools, chat.stop,
             skip_special_tokens=chat.skip_special_tokens,
             include_stop_str_in_output=chat.include_stop_str_in_output,
+            watch_thinking=chat.watch_thinking,
+            prompt_ids=chat.prompts if chat.watch_thinking else (),
         )
         self.meta = {"id": "chatcmpl-" + secrets.token_hex(16), "created": int(time.time()),
                      "model": chat.model}
@@ -487,21 +590,13 @@ class Completion:
         self.received_final = False
         self.counters = {"rounds": 0, "proposed": 0, "accepted": 0}
 
-    def _consume(self, delta):
-        if delta is None:
-            raise InvalidOutput("generation terminated without a final delta")
-        ids = delta.tokens
-        self.ids.extend(ids)
-        self.received_final = delta.finished
-        if delta.finished and (not self.ids or (self.ids[-1] != EOS and
-                len(self.ids) != self.chat.params["max_new_tokens"])):
-            raise InvalidOutput("inconsistent generation length")
+    def _record_counters(self, delta, n_ids: int) -> None:
         for k in ("rounds", "proposed", "accepted"):
             self.counters[k] += getattr(delta, k)
         policy = getattr(delta, "history_policy", "off")
         if policy != "off":
             if (policy not in ("vote4", "switch8") or
-                    self.counters.get("history_policy", policy if len(ids) == len(self.ids) else "off") != policy):
+                    self.counters.get("history_policy", policy if n_ids == len(self.ids) else "off") != policy):
                 raise InvalidOutput("inconsistent history policy")
             self.counters["history_policy"] = policy
             details = delta.history_counts
@@ -519,14 +614,105 @@ class Completion:
             if expanded or getattr(delta, "draft_stops", 0):
                 for k in ("tree16_rounds", "linear6_rounds", "draft_stops"):
                     self.counters[k] = self.counters.get(k, 0) + getattr(delta, k, 0)
-        return self.parser.feed(ids, delta.finished)
+
+    def _consume(self, delta):
+        if delta is None:
+            raise InvalidOutput("generation terminated without a final delta")
+        ids = delta.tokens
+        self.ids.extend(ids)
+        self.received_final = delta.finished
+        if delta.finished and (not self.ids or (self.ids[-1] != EOS and
+                len(self.ids) != self.chat.params["max_new_tokens"])):
+            raise InvalidOutput("inconsistent generation length")
+        self._record_counters(delta, len(ids))
+        out = self.parser.feed(ids, delta.finished)
+        if not self.parser.in_reasoning or delta.finished:
+            self._image_bf16 = None
+        return out
+
+    def _trim_for_think_budget(self, ids: list[int]) -> tuple[list[int], bool]:
+        budget = self.chat.think_budget
+        if (
+            self._think_closed_early
+            or self._submit_continuation is None
+            or budget is None
+            or not ids
+            or END_THINK in ids
+            or EOS in ids
+            or TOOL in ids
+        ):
+            return ids, False
+        in_reas = self.parser.in_reasoning
+        if not in_reas and not (not self.ids and ids[0] == THINK):
+            return ids, False
+        lead = 1 if (not in_reas and ids[0] == THINK) else 0
+        body_len = len(ids) - lead
+        already = self.parser.reasoning_tokens
+        if already + body_len < budget:
+            return ids, False
+        max_keep = self.chat.params["max_new_tokens"] - len(self.ids) - 2
+        if max_keep < 1:
+            return ids, False
+        keep = min(max(1, lead + max(0, budget - already)), len(ids), max_keep)
+        return ids[:keep], True
+
+    def _close_thinking_and_continue(self) -> list[dict]:
+        self._think_closed_early = True
+        self.ticket.cancel()
+        self.ids.append(END_THINK)
+        out = self.parser.feed([END_THINK], False)
+        rem = self.chat.params["max_new_tokens"] - len(self.ids)
+        cont_params = {**self.chat.params, "max_new_tokens": rem}
+        if "image_positions" in cont_params and self._image_bf16 is not None:
+            cont_params["image_bf16"] = self._image_bf16
+        self._image_bf16 = None
+        self.ticket = self._submit_continuation(self.chat.prompts + self.ids, cont_params)
+        self.received_final = False
+        return out
+
+    def _step(self, disconnect_fd: int) -> list[dict]:
+        delta = self.ticket.next(disconnect_fd=disconnect_fd)
+        if delta is None:
+            raise InvalidOutput("generation terminated without a final delta")
+        kept, budget_hit = self._trim_for_think_budget(list(delta.tokens))
+        if budget_hit:
+            self.ids.extend(kept)
+            self._record_counters(delta, len(kept))
+            out = self.parser.feed(kept, False)
+            if self.parser.finish_reason is None and self.parser.in_reasoning:
+                out.extend(self._close_thinking_and_continue())
+            return out
+        out = self._consume(delta)
+        if (
+            not self._think_closed_early
+            and self._submit_continuation is not None
+            and not self.received_final
+            and self.parser.finish_reason is None
+            and self.parser.in_reasoning
+            and (
+                self.parser.think_looped
+                or (self.chat.think_budget is not None and self.parser.reasoning_tokens >= self.chat.think_budget)
+            )
+            and self.chat.params["max_new_tokens"] - len(self.ids) >= 2
+        ):
+            out.extend(self._close_thinking_and_continue())
+        return out
+
+    def _use_step_loop(self) -> bool:
+        return bool(
+            self.chat.stop
+            or (
+                self._submit_continuation is not None
+                and (self.chat.watch_thinking or self.chat.think_budget is not None)
+            )
+        )
 
     def _drain_sync(self, disconnect_fd: int) -> None:
-        if not self.chat.stop:
+        if not self._use_step_loop():
             self._consume(self.ticket.collect(disconnect_fd=disconnect_fd))
             return
         while self.parser.finish_reason is None:
-            self._consume(self.ticket.next(disconnect_fd=disconnect_fd))
+            self._step(disconnect_fd)
         if not self.received_final:
             self.ticket.cancel()
 
@@ -571,7 +757,7 @@ class Completion:
 
         yield chunk({"role": "assistant"})
         while self.parser.finish_reason is None:
-            for delta in self._consume(self.ticket.next(disconnect_fd=disconnect_fd)):
+            for delta in self._step(disconnect_fd):
                 yield chunk(delta)
         if not self.received_final:
             self.ticket.cancel()
@@ -589,6 +775,9 @@ class TextCompletion(Completion):
         self.tok = tok
         self.chat = chat
         self.ticket = ticket
+        self._submit_continuation = None
+        self._image_bf16 = None
+        self._think_closed_early = False
         self.parser = TextStreamParser(
             tok, chat.stop, skip_special_tokens=chat.skip_special_tokens,
             include_stop_str_in_output=chat.include_stop_str_in_output,

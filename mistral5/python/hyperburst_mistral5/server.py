@@ -171,12 +171,12 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = False
     block_on_close = True
 
-    def __init__(self, engine, host: str, port: int, vision: str, *, tok=None):
+    def __init__(self, engine, host: str, port: int, vision: str, *, tok=None, answer_room: str | int = "auto"):
         from .chat import Service
 
         if host not in ("127.0.0.1", "localhost"):
             raise ValueError("this server is restricted to IPv4 loopback")
-        self.service = Service(engine, vision=vision, tok=tok)
+        self.service = Service(engine, vision=vision, tok=tok, answer_room=answer_room)
         self._clients = BoundedSemaphore(128)
         super().__init__((host, port), _Handler)
 
@@ -206,9 +206,10 @@ class _Server(ThreadingHTTPServer):
             self._clients.release()
 
 
-def make_server(engine, host: str = "127.0.0.1", port: int = 0, *, vision: str = "cpu", tok=None):
+def make_server(engine, host: str = "127.0.0.1", port: int = 0, *, vision: str = "cpu", tok=None,
+                answer_room: str | int = "auto"):
     """Return a bound loopback server. The caller owns the engine lifetime and starts serving."""
-    return _Server(engine, host, port, vision, tok=tok)
+    return _Server(engine, host, port, vision, tok=tok, answer_room=answer_room)
 
 
 def default_overlay_dir(overlay_dir: str | Path | None = None) -> Path:
@@ -293,11 +294,23 @@ def build_parser() -> argparse.ArgumentParser:
     cli.add_argument("--tree-width", type=int, default=1,
                      help="legacy independent branch width, for linear3 only")
     cli.add_argument("--vision", choices=("cpu", "cuda", "off"), default="cpu")
+    cli.add_argument("--answer-room", default="auto",
+                     help="Reserve output tokens for the answer after [/THINK]: 'auto' (default) or an integer N >= 0 "
+                          "(0 disables automatic thinking budget reservation).")
     return cli
 
 
 def resolve_engine_kwargs(cli: argparse.ArgumentParser, args: argparse.Namespace) -> tuple[argparse.Namespace, dict]:
     """Validate CLI options and compute keyword arguments for libhyperburst_mistral5_sm120.Engine."""
+    raw_room = getattr(args, "answer_room", "auto")
+    if raw_room != "auto":
+        try:
+            room_val = int(raw_room) if isinstance(raw_room, str) else raw_room
+        except ValueError:
+            room_val = -1
+        if type(room_val) is not int or not 0 <= room_val < (1 << 20):
+            cli.error("--answer-room must be 'auto' or an integer in [0, 1048575]")
+        args.answer_room = room_val
     if not 0 <= args.port <= 65535:
         cli.error("--port must be between 0 and 65535")
     if not 1 <= args.capacity <= 64:
@@ -553,7 +566,10 @@ def main(argv: list[str] | None = None):
 
     engine = Engine(**engine_kwargs)
     try:
-        server = make_server(engine, args.host, args.port, vision=args.vision, tok=tok)
+        make_kw = {"vision": args.vision, "tok": tok}
+        if args.answer_room != "auto":
+            make_kw["answer_room"] = args.answer_room
+        server = make_server(engine, args.host, args.port, **make_kw)
     except BaseException:
         engine.close()
         raise
@@ -572,6 +588,7 @@ def main(argv: list[str] | None = None):
                 "model": MODEL_ID,
                 "mode": args.mode or args.precision,
                 "vision": args.vision,
+                "answer_room": args.answer_room,
                 "precision": args.precision,
                 "spec_mode": args.spec_mode,
                 "draft_shortlist": args.draft_shortlist,

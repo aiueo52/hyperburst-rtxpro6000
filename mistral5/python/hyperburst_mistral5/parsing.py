@@ -18,6 +18,74 @@ EOS, TOOL, ARGS, THINK, END_THINK = 2, 9, 32, 34, 35
 _CONTROL = frozenset((EOS, TOOL, ARGS, THINK, END_THINK))
 
 
+class _ThinkWatch:
+    """Detect degenerate token and n-gram repetition loops inside [THINK] spans."""
+
+    def __init__(self, prompt_ids: Iterable[int] = ()) -> None:
+        p = tuple(prompt_ids)
+        self._prompt_ng32 = (
+            frozenset(p[i : i + 32] for i in range(len(p) - 31)) if len(p) >= 32 else frozenset()
+        )
+        self.reset()
+
+    def reset(self) -> None:
+        self._ids: list[int] = []
+        self._run_id = -1
+        self._run_len = 0
+        self._ng32: dict[tuple[int, ...], int] = {}
+        self._prior4: set[tuple[int, ...]] = set()
+        self._prior4_cursor = 0
+        self.looped = False
+
+    def observe(self, token: int) -> None:
+        if self.looped:
+            return
+        if token == self._run_id:
+            self._run_len += 1
+            if self._run_len >= 32:
+                self.looped = True
+                return
+        else:
+            self._run_id = token
+            self._run_len = 1
+        ids = self._ids
+        ids.append(token)
+        n = len(ids)
+        if n >= 32:
+            k32 = tuple(ids[n - 32 : n])
+            c32 = self._ng32.get(k32, 0) + 1
+            self._ng32[k32] = c32
+            limit32 = 6 if k32 in self._prompt_ng32 else 4
+            if c32 >= limit32:
+                self.looped = True
+                return
+        if n >= 512 and (n & 127) == 0:
+            # Check recent 16-gram concentration inside the trailing 2,048 reasoning tokens.
+            win16 = ids[max(0, n - 2048) : n]
+            seen16: dict[tuple[int, ...], int] = {}
+            for i in range(len(win16) - 15):
+                k16 = tuple(win16[i : i + 16])
+                c16 = seen16.get(k16, 0) + 1
+                if c16 >= 8:
+                    self.looped = True
+                    return
+                seen16[k16] = c16
+        if n >= 2560 and (n & 255) == 0:
+            # Quasi-periodic rumination check: measure 4-gram novelty of the last 512 tokens vs earlier thinking.
+            cutoff = n - 512
+            while self._prior4_cursor + 4 <= cutoff:
+                 idx = self._prior4_cursor
+                 self._prior4.add(tuple(ids[idx : idx + 4]))
+                 self._prior4_cursor += 1
+            novel = 0
+            total = 509
+            for i in range(cutoff, n - 3):
+                if tuple(ids[i : i + 4]) not in self._prior4:
+                    novel += 1
+            if novel * 100 < total * 8:
+                self.looped = True
+
+
 def check_tekken(tokenizer) -> None:
     t = tokenizer.instruct_tokenizer.tokenizer
     if (t.n_words != 262144 or t.eos_id != EOS or t.version.value != "v15"
@@ -108,22 +176,33 @@ class StreamParser:
     """
 
     def __init__(self, tokenizer, tools: Iterable[str] = (), stop: Iterable[str] = (), *,
-                 skip_special_tokens: bool = True, include_stop_str_in_output: bool = False):
+                 skip_special_tokens: bool = True, include_stop_str_in_output: bool = False,
+                 watch_thinking: bool = False, prompt_ids: Iterable[int] = ()):
         check_tekken(tokenizer)
         self._tok = tokenizer.instruct_tokenizer.tokenizer
         self._utf8 = codecs.getincrementaldecoder("utf-8")(errors="replace")
         self._tools = set(tools)
         self._stop = _StopBuffer(stop, include_stop=include_stop_str_in_output)
         self._skip_special = skip_special_tokens
+        self._watch = _ThinkWatch(prompt_ids) if watch_thinking else None
         self._mode = "content"
         self._name = ""
         self._reason_tail: list[str] = []
         self._leading: list[str] = []
+        self._content_seen = False
         self._text: list[str] = []
         self._reasoning: list[str] = []
         self._calls: list[_Call] = []
         self.finish_reason: str | None = None
         self.reasoning_tokens = 0
+
+    @property
+    def in_reasoning(self) -> bool:
+        return self._mode == "reasoning"
+
+    @property
+    def think_looped(self) -> bool:
+        return bool(self._watch is not None and self._watch.looped)
 
     def _begin_args(self, out: list[dict]) -> None:
         name = self._name.strip()
@@ -193,6 +272,15 @@ class StreamParser:
                 self._reason_tail.append(s[len(body):])
         else:
             if self._stop.active:
+                if not self._content_seen and not self._stop.stopped:
+                    stripped = s.lstrip()
+                    if not stripped:
+                        self._leading.append(s)
+                        return
+                    if len(stripped) < len(s):
+                        self._leading.append(s[: len(s) - len(stripped)])
+                        s = stripped
+                    self._content_seen = True
                 piece, hit = self._stop.feed(s, final=False)
                 self._emit_content(piece, out)
                 if hit:
@@ -206,6 +294,8 @@ class StreamParser:
                 raise InvalidOutput("unexpected reasoning token in tool call")
             if token == END_THINK:
                 self._reason_tail.clear()
+                if self._watch is not None:
+                    self._watch.reset()
             self._mode = "reasoning" if token == THINK else "content"
         elif token == TOOL:
             if not self._tools:
@@ -216,6 +306,9 @@ class StreamParser:
                 self._calls[-1].validate()
             self._reason_tail.clear()
             self._leading.clear()
+            self._content_seen = False
+            if self._watch is not None:
+                self._watch.reset()
             self._mode = "name"
         elif token == ARGS:
             if self._mode != "name":
@@ -255,6 +348,8 @@ class StreamParser:
                     token, special_token_policy=SpecialTokenPolicy.KEEP))
                 if self._mode == "reasoning":
                     self.reasoning_tokens += 1
+                    if self._watch is not None:
+                        self._watch.observe(token)
         self._plain(self._utf8.decode(bytes(pending), final=finished), out)
         if self.finish_reason is not None:
             return out
@@ -293,6 +388,9 @@ class StreamParser:
 
 class TextStreamParser:
     """Incremental Tekken v15 raw text decoder for /v1/completions with stop holdback."""
+
+    in_reasoning = False
+    think_looped = False
 
     def __init__(self, tokenizer, stop: Iterable[str] = (), *,
                  skip_special_tokens: bool = True, include_stop_str_in_output: bool = False):

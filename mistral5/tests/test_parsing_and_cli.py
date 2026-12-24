@@ -141,6 +141,58 @@ def test_stop_holdback_ignores_thinking_and_matches_every_split(tok):
             assert tp.finish_reason == "stop"
             assert emitted == tp.text() == expected
 
+    # Leading formatting newlines immediately after [/THINK] must not prematurely trigger
+    # "\n```" or "\ndef" before the first visible character of the answer across any split.
+    fenced_body = "\n\n```python\ndef solve(x):\n    return x + 1"
+    fenced_seq = [34, *encode(tok, "plan"), 35, *encode(tok, fenced_body + "\n```\nextra"), 2]
+    for split in range(1, len(fenced_seq)):
+        pf = StreamParser(tok, stop=["\n```", "\nclass"])
+        out_f = pf.feed(fenced_seq[:split], False)
+        if pf.finish_reason is None:
+            out_f.extend(pf.feed(fenced_seq[split:], True))
+        assert pf.finish_reason == "stop"
+        assert pf.message()["content"] == fenced_body
+        assert reconstruct(out_f) == pf.message()
+
+    unfenced_body = "\n\ndef solve(x):\n    return x + 1"
+    unfenced_seq = [34, *encode(tok, "plan"), 35, *encode(tok, unfenced_body + "\ndef extra():\n    return 0"), 2]
+    for split in range(1, len(unfenced_seq)):
+        pu = StreamParser(tok, stop=["\ndef", "\n```"])
+        out_u = pu.feed(unfenced_seq[:split], False)
+        if pu.finish_reason is None:
+            out_u.extend(pu.feed(unfenced_seq[split:], True))
+        assert pu.finish_reason == "stop"
+        assert pu.message()["content"] == unfenced_body
+        assert reconstruct(out_u) == pu.message()
+
+
+def test_think_watch_detects_single_token_phrase_and_rumination_loops(tok):
+    # 1. Consecutive single-token stall (>= 32 identical tokens inside [THINK]).
+    p_run = StreamParser(tok, watch_thinking=True)
+    p_run.feed([34] + [1065] * 31, False)
+    assert not p_run.think_looped
+    p_run.feed([1065], False)
+    assert p_run.think_looped
+
+    # 2. Repeated 32-token phrase (>= 4 times), while prompt-quoted 32-grams allow up to 5 separated quotes.
+    phrase = list(range(1040, 1072))
+    p_ng = StreamParser(tok, watch_thinking=True)
+    p_ng.feed([34] + phrase * 3, False)
+    assert not p_ng.think_looped
+    p_ng.feed(phrase, False)
+    assert p_ng.think_looped
+
+    p_quoted = StreamParser(tok, watch_thinking=True, prompt_ids=[1] + phrase)
+    for sep in (2001, 2002, 2003, 2004, 2005):
+        p_quoted.feed([34 if sep == 2001 else sep, *phrase], False)
+    assert not p_quoted.think_looped
+    p_quoted.feed([2006, *phrase], False)
+    assert p_quoted.think_looped
+
+    # 3. Closing [/THINK] resets the loop watch cleanly.
+    p_quoted.feed([35, *encode(tok, "done"), 2], True)
+    assert not p_quoted.think_looped and p_quoted.finish_reason == "stop"
+
 
 def test_unclosed_and_repeated_think_markers(tok):
     p = StreamParser(tok, ["weather"])
@@ -252,7 +304,12 @@ def test_cli_overlay_resolution_and_modes(tmp_path: Path, monkeypatch):
         ["--precision", "normal", "--hyper-l2-mib", "64"],
         ["--spec-mode", "tree8", "--tree-width", "4"],
         ["--host", "0.0.0.0"],
+        ["--answer-room", "-1"],
+        ["--answer-room", "invalid"],
     ):
         with pytest.raises(SystemExit) as exc:
             server.resolve_engine_kwargs(cli, cli.parse_args(bad))
         assert exc.value.code == 2
+
+    args_ar, _ = server.resolve_engine_kwargs(cli, cli.parse_args(["--precision", "normal", "--answer-room", "512"]))
+    assert args_ar.answer_room == 512

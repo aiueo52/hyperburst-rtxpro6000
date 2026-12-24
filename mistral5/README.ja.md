@@ -81,6 +81,7 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
   - `POST /v1/chat/completions` は `reasoning_content` と `reasoning` を両方出力（JSON / SSE 共通）し、`extra_body` / `chat_template_kwargs`（`enable_thinking: false` → `reasoning_effort="none"` 等）の展開、任意の `model` 名・ローカルパス指定、および `[/THINK]` 終了後の可視 `content` 区間に対する `stop` シーケンス切断（SSE 部分一致ホールドバック付き）に対応しています。
   - `POST /v1/completions` はチャットテンプレート無しの生テキスト補完（`bos=True`、`str` / `list[int]` / 単一要素配列、`stop` ホールドバック＆SSE 対応）を提供し、`lm-eval`（`local-completions`）や `evalplus`、MBPP / HumanEval ハーネスをそのまま実行できます。
   - `max_tokens` / `max_completion_tokens` 未指定時（または `-1` 等の `<= 0` 指定時）は、コンテキスト残量上限 `min(1,048,576, page_count * 64) - prompt_tokens` が自動設定されます（物理 KV ページは生成に応じたオンデマンド確保）。
+  - 自動回答枠確保＆思考ループ保護（`--answer-room auto`、およびリクエスト単位の `answer_room` / `thinking_token_budget` / `reasoning_budget_tokens`）：明示的な `max_tokens` / `max_completion_tokens` 指定時に `[/THINK]` 後の回答用トークン枠を自動確保するとともに、`[THINK]` 内の反復・堂々巡りループを検知して基数キャッシュ経由の `[/THINK]` 継続で回答へ遷移します（`--answer-room 0` で自動枠確保を無効化）。
 
 > **セキュリティ注意:** `hyperburst_mistral5.server` は `--host` を `127.0.0.1` / `localhost` に制限しており、推論エンドポイント（`POST /v1/chat/completions`, `POST /v1/completions`, `GET /v1/models`, `GET /health`, `GET /stats`）に認証はありません。信頼できないネットワークへ公開する場合は必ず認証プロキシを前段に置いてください。
 
@@ -131,6 +132,7 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
 | `--drafter-overlay DIR` | 自動 `mtp_dual_d8` (`hyper`) / `stock` (`normal`) | 明示的なドラフタディレクトリ（例: `./overlays/mtp_dual_d8`）、またはモード名（`stock` / `d6` / `litetree` / `d8` / `litetree_v2`、併用時は `--drafter-path ./overlays/mtp_dual_d8`）。 |
 | `--loop-overlay DIR` | 自動 `hyperloop` (`--mode hyperloop`) | 明示的なループブリッジディレクトリ、`default`/`hyperloop`、または `none`（ゼロゲート 2 周）。 |
 | `--vision {cpu,cuda,off}` | `cpu` | 任意の 30 層 Pixtral 画像エンコーダの実行デバイス。 |
+| `--answer-room {auto,N}` | `auto` | 明示的 `max_tokens` 指定時の `[/THINK]` 後回答トークン枠確保および長大 `[THINK]` 上限保護（`0` で自動枠確保を無効化）。 |
 
 ### 各ベンチマーク設定の再現フラグ
 

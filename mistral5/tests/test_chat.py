@@ -466,3 +466,118 @@ def test_audit_retains_observed_ids_and_malformed_tool_output(tok):
         "verbatim": "[TOOL_CALLS]",
         "received_final": False,
     }
+
+
+class MultiPassEngine:
+    """Simulates multi-token speculative chunks across Pass 1 ([THINK]) and Pass 2 (after [/THINK])."""
+
+    def __init__(self, pass1_chunks: list[list[int]], pass2_ids: list[int]):
+        self.pass1_chunks = [list(c) for c in pass1_chunks]
+        self.pass2_ids = list(pass2_ids)
+        self.submitted: list[tuple[list[int], dict]] = []
+        self.tickets: list[SimpleNamespace] = []
+
+    def submit(self, prompt, **params):
+        call_idx = len(self.submitted)
+        self.submitted.append((list(prompt), dict(params)))
+        if call_idx == 0:
+            chunks = [list(c) for c in self.pass1_chunks]
+        else:
+            chunks = [[t] for t in self.pass2_ids]
+
+        state = {"i": 0, "cancelled": 0}
+
+        def _next(*, disconnect_fd=-1):
+            idx = state["i"]
+            state["i"] += 1
+            toks = chunks[idx]
+            fin = idx + 1 >= len(chunks) and (toks[-1] == 2)
+            return SimpleNamespace(tokens=toks, finished=fin, rounds=1, accepted=len(toks) - 1, proposed=3)
+
+        def _cancel():
+            state["cancelled"] += 1
+
+        t = SimpleNamespace(next=_next, cancel=_cancel, state=state)
+        self.tickets.append(t)
+        return t
+
+
+def test_answer_room_and_think_loop_guard_sync_and_stream(tok):
+    # 1. Parameter resolution: answer_room="auto" reserves answer tokens on explicit caps and caps runaway unlimited thinking.
+    s = Service(None, tok=tok)
+    c_1024 = s.prepare({"messages": USER, "max_tokens": 1024})
+    assert c_1024.think_budget == 512 and c_1024.watch_thinking is True
+    c_2048 = s.prepare({"messages": USER, "max_tokens": 2048})
+    assert c_2048.think_budget == 1536 and c_2048.watch_thinking is True
+    c_unlim = s.prepare({"messages": USER})
+    assert c_unlim.think_budget == 16384 and c_unlim.watch_thinking is True
+    c_optout = s.prepare({"messages": USER, "max_tokens": 1024, "thinking_token_budget": 0})
+    assert c_optout.think_budget is None and c_optout.watch_thinking is True
+    c_no_room = Service(None, tok=tok, answer_room=0).prepare({"messages": USER, "max_tokens": 1024})
+    assert c_no_room.think_budget is None and c_no_room.watch_thinking is True
+    for bad in (
+        {"answer_room": -1},
+        {"answer_room": True},
+        {"answer_room": "bad"},
+        {"thinking_token_budget": -2},
+        {"thinking_token_budget": True},
+        {"reasoning_budget_tokens": "512"},
+    ):
+        with pytest.raises(BadRequest):
+            s.prepare({"messages": USER, **bad})
+
+    # 2. Explicit max_tokens=256 (think_budget=128) trims speculative chunk crossing 128, injects [/THINK] (35),
+    # and seamlessly continues into Python answer on both sync and SSE stream.
+    long_thought = encode(tok, " ".join(f"step{i}" for i in range(45)))  # >200 non-repeating byte-tokens > 128 budget
+    assert len(long_thought) > 160
+    answer_code = encode(tok, "def is_woodall(x):\n    return True\n") + [2]
+    pass1_chunks = [[34, *long_thought[:60]], long_thought[60:125], long_thought[125:140], long_thought[140:]]
+
+    for stream_mode in (False, True):
+        eng = MultiPassEngine(pass1_chunks, answer_code)
+        svc = Service(eng, tok=tok)
+        payload = {"messages": USER, "max_tokens": 256}
+        if stream_mode:
+            payload.update(stream=True, stream_options={"include_usage": True})
+            code, events = request(svc, payload)
+            assert code == 200
+            assert events[-2]["choices"][0]["finish_reason"] == "stop"
+            msg = reconstruct([e["choices"][0]["delta"] for e in events[:-1]])
+            usage = events[-1]["usage"]
+        else:
+            code, body = request(svc, payload)
+            assert code == 200
+            assert body["choices"][0]["finish_reason"] == "stop"
+            msg = body["choices"][0]["message"]
+            usage = body["usage"]
+
+        assert len(eng.submitted) == 2
+        assert eng.tickets[0].state["cancelled"] >= 1
+        # Pass 2 prompt extends Pass 1 prompt with [34, <128 reasoning tokens>, 35]
+        p0, p1 = eng.submitted[0][0], eng.submitted[1][0]
+        assert p1[: len(p0)] == p0 and p1[len(p0)] == 34 and p1[-1] == 35
+        assert len(p1) - len(p0) == 130  # [THINK] + 128 reasoning tokens + [/THINK]
+        assert eng.submitted[1][1]["max_new_tokens"] == 256 - 130
+        assert usage["completion_tokens_details"]["reasoning_tokens"] == 128
+        assert msg["content"] == "def is_woodall(x):\n    return True\n"
+
+    # 3. Degenerate [THINK] repetition loop breaks early even when max_tokens is unlimited!
+    loop_phrase = encode(tok, "Could be difference between sum of even and odd digits? ")  # >32 tokens
+    assert len(loop_phrase) >= 32
+    loop_chunks = [[34, *loop_phrase], loop_phrase, loop_phrase, loop_phrase, loop_phrase]
+    eng_loop = MultiPassEngine(loop_chunks, answer_code)
+    svc_loop = Service(eng_loop, tok=tok)
+    code, resp_loop = request(svc_loop, {"messages": USER})
+    assert code == 200
+    assert len(eng_loop.submitted) == 2
+    assert resp_loop["choices"][0]["finish_reason"] == "stop"
+    assert resp_loop["choices"][0]["message"]["content"] == "def is_woodall(x):\n    return True\n"
+
+    # 4. Natural [/THINK] completion within budget uses only ONE engine.submit() pass (zero overhead).
+    short_pass = [[34, *encode(tok, "quick check"), 35, *answer_code]]
+    eng_fast = MultiPassEngine(short_pass, [])
+    svc_fast = Service(eng_fast, tok=tok)
+    code, resp_fast = request(svc_fast, {"messages": USER, "max_tokens": 1024})
+    assert code == 200 and len(eng_fast.submitted) == 1
+    assert resp_fast["choices"][0]["finish_reason"] == "stop"
+    assert resp_fast["choices"][0]["message"]["content"] == "def is_woodall(x):\n    return True\n"
